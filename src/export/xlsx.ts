@@ -110,13 +110,15 @@ class Styles {
     );
   }
 
-  /** A thin line on one side of the cell, marking the end of a lane. */
-  border(side: "bottom" | "right" | null): number {
+  /** A thin line on one side of the cell, marking the end of a lane, or all round it ("box"). */
+  border(side: "bottom" | "right" | "box" | null): number {
     if (!side) return 0;
-    const line = `<${side} style="thin"><color rgb="FF${BORDER}"/></${side}>`;
+    const line = (s: string, on: boolean) =>
+      on ? `<${s} style="thin"><color rgb="FF${BORDER}"/></${s}>` : `<${s}/>`;
+    const box = side === "box";
     return this.intern(
       this.borders,
-      `<border><left/>${side === "right" ? line : "<right/>"}<top/>${side === "bottom" ? line : "<bottom/>"}<diagonal/></border>`,
+      `<border>${line("left", box)}${line("right", box || side === "right")}${line("top", box)}${line("bottom", box || side === "bottom")}<diagonal/></border>`,
     );
   }
 
@@ -199,12 +201,36 @@ function buildSheet(ctx: XlsxContext, styles: Styles, selected = true): Sheet {
       across.push({ laneId: null, size, first: false, last: false });
     }
   }
-  /** Cells along the flow: the title band, then plain cells to the end of the map. */
-  const header = layout.lanes[0]?.header;
-  const headerSize = Math.round(horizontal ? (header?.width ?? 36) : (header?.height ?? 36));
+  /*
+   * Cells along the flow: one for each organisation tier that has boxes, one
+   * for the lane titles, then plain cells to the end of the map. A box or a
+   * title that reaches over a tier its lanes have no unit in is merged cells.
+   */
+  const flowSpan = (b: { x: number; y: number; width: number; height: number }) =>
+    (horizontal ? [b.x, b.x + b.width] : [b.y, b.y + b.height]).map(Math.round);
+  const headerSize = layout.lanes.length
+    ? Math.max(...layout.lanes.map((l) => flowSpan(l.header)[1]))
+    : 36;
+  const cuts = [
+    ...new Set([
+      0,
+      headerSize,
+      ...layout.lanes.map((l) => flowSpan(l.header)[0]),
+      ...layout.groups.flatMap((g) => flowSpan(g)),
+    ]),
+  ]
+    .filter((f) => f >= 0 && f <= headerSize)
+    .sort((a, b) => a - b);
+  const headCells = cuts.length - 1;
+  /** The title cells a box covers, first and last. */
+  const headRange = (b: { x: number; y: number; width: number; height: number }) => {
+    const [from, to] = flowSpan(b);
+    return [Math.max(0, cuts.indexOf(from)), Math.max(0, cuts.indexOf(to) - 1)];
+  };
+  const groupCells = layout.groups.map((g) => ({ group: g, range: headRange(g) }));
   const alongTotal = Math.round(horizontal ? layout.width : layout.height);
   const cell = horizontal ? CELL_W : CELL_H;
-  const along: number[] = [headerSize];
+  const along: number[] = cuts.slice(1).map((f, i) => f - cuts[i]);
   for (let used = headerSize; used < alongTotal;) {
     const size = Math.min(cell, alongTotal - used);
     along.push(size);
@@ -218,6 +244,13 @@ function buildSheet(ctx: XlsxContext, styles: Styles, selected = true): Sheet {
 
   const titleStyle = styles.xf(styles.font(16, TEXT, true), 0, 0);
   const metaStyle = styles.xf(styles.font(9, MUTED), 0, 0);
+  const titleAlignment = `<alignment horizontal="center" vertical="center" wrapText="1"${horizontal ? ' textRotation="90"' : ""}/>`;
+  const groupStyle = styles.xf(
+    styles.font(9, TEXT, true),
+    styles.fill("FFFFFF"),
+    styles.border("box"),
+    titleAlignment,
+  );
   const laneStyles = new Map<string, { title: number; body: number; bodyEnd: number }>();
   for (const lane of layout.lanes) {
     const c = laneColourOf(ctx, lane.id);
@@ -227,7 +260,7 @@ function buildSheet(ctx: XlsxContext, styles: Styles, selected = true): Sheet {
         styles.font(9, hex(c.text), true),
         styles.fill(hex(c.fill)),
         0,
-        `<alignment horizontal="center" vertical="center" wrapText="1"${horizontal ? ' textRotation="90"' : ""}/>`,
+        titleAlignment,
       ),
       body: styles.xf(0, tint, 0),
       bodyEnd: styles.xf(0, tint, styles.border(horizontal ? "bottom" : "right")),
@@ -263,28 +296,40 @@ function buildSheet(ctx: XlsxContext, styles: Styles, selected = true): Sheet {
       const st = band.laneId ? laneStyles.get(band.laneId)! : null;
       if (!st || !band.laneId) continue;
       const ref = `${columnName(col)}${sheetRow + 1}`;
-      const isTitle = horizontal ? col === 0 : r === 0;
-      if (isTitle) {
-        cells += band.first
-          ? text(ref, st.title, laneNameOf(ctx, band.laneId))
-          : blank(ref, st.title);
+      const k = horizontal ? col : r;
+      if (k < headCells) {
+        const laneId = band.laneId;
+        const box = groupCells.find(
+          (gc) => gc.group.laneIds.includes(laneId) && k >= gc.range[0] && k <= gc.range[1],
+        );
+        if (box) {
+          // The name goes in the first cell of the box; the rest are merged into it.
+          const first = band.first && box.group.laneIds[0] === laneId && k === box.range[0];
+          cells += first ? text(ref, groupStyle, box.group.name) : blank(ref, groupStyle);
+        } else {
+          const lane = layout.lanes.find((l) => l.id === laneId);
+          const first = band.first && !!lane && k === headRange(lane.header)[0];
+          cells += first ? text(ref, st.title, laneNameOf(ctx, laneId)) : blank(ref, st.title);
+        }
       } else {
         cells += blank(ref, band.last ? st.bodyEnd : st.body);
       }
     }
     rows.push(rowXml(sheetRow, cells));
   }
-  // A lane split over several rows or columns has one merged title cell.
-  for (let i = 0; i < across.length; i++) {
-    if (!across[i].laneId || !across[i].first || across[i].last) continue;
-    let j = i;
-    while (!across[j].last) j++;
+  // A title or box that takes several rows or columns is one merged cell.
+  const merge = (laneIds: string[], [k0, k1]: number[]) => {
+    const b0 = across.findIndex((b) => b.laneId === laneIds[0] && b.first);
+    const b1 = across.findIndex((b) => b.laneId === laneIds[laneIds.length - 1] && b.last);
+    if (b0 < 0 || b1 < 0 || (b0 === b1 && k0 === k1)) return;
     merges.push(
       horizontal
-        ? `A${firstMapRow + i + 1}:A${firstMapRow + j + 1}`
-        : `${columnName(i)}${firstMapRow + 1}:${columnName(j)}${firstMapRow + 1}`,
+        ? `${columnName(k0)}${firstMapRow + b0 + 1}:${columnName(k1)}${firstMapRow + b1 + 1}`
+        : `${columnName(b0)}${firstMapRow + k0 + 1}:${columnName(b1)}${firstMapRow + k1 + 1}`,
     );
-  }
+  };
+  for (const lane of layout.lanes) merge([lane.id], [headRange(lane.header)[0], headCells - 1]);
+  for (const gc of groupCells) merge(gc.group.laneIds, gc.range);
 
   // Team key under the map: arrows only some teams use are drawn in that team's colour.
   let nextRow = rowPx.length;
@@ -316,8 +361,8 @@ function buildSheet(ctx: XlsxContext, styles: Styles, selected = true): Sheet {
         `<col min="${i + 1}" max="${i + 1}" width="${Math.floor((px / 7) * 256) / 256}" customWidth="1"/>`,
     )
     .join("");
-  const frozenCols = horizontal ? 1 : 0;
-  const frozenRows = horizontal ? firstMapRow : firstMapRow + 1;
+  const frozenCols = horizontal ? headCells : 0;
+  const frozenRows = horizontal ? firstMapRow : firstMapRow + headCells;
   const topLeft = `${columnName(frozenCols)}${frozenRows + 1}`;
   const pane =
     `<pane${frozenCols ? ` xSplit="${frozenCols}"` : ""} ySplit="${frozenRows}" topLeftCell="${topLeft}" ` +

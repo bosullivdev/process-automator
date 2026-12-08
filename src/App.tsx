@@ -27,6 +27,7 @@ export default function App() {
   const hydrated = useStore((s) => s.hydrated);
   const parties = useStore((s) => s.parties);
   const teams = useStore((s) => s.teams);
+  const org = useStore((s) => s.org);
   const process = useStore(selectActiveProcess);
   const selectedStepId = useStore((s) => s.selectedStepId);
   const selectStep = useStore((s) => s.selectStep);
@@ -106,10 +107,11 @@ export default function App() {
             view.orientation,
             view.annotations,
             teams,
+            org,
           )
         : { laneOrder: [], nodes: [], edges: [] },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [shown, parties, teams, view.shapeMode, view.orientation, view.annotations, fontsReady],
+    [shown, parties, teams, org, view.shapeMode, view.orientation, view.annotations, fontsReady],
   );
   const { layout, updating } = useLayout(graph, view.orientation);
 

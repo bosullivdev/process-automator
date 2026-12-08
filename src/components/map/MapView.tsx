@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Party, Process, Team } from "../../model/types";
 import type { Flag } from "../../model/validate";
 import { linkTeams, stepInTeam, teamNames as namesOf, type TeamFocus } from "../../model/team";
 import type { LayoutGraph, LayoutResult } from "../../graph/layout-types";
 import { UNASSIGNED_LANE } from "../../graph/layout-types";
+import { moveSpan, siblingIndex, siblingSpans, type Span } from "../../graph/lane-blocks";
 import {
   resolveColour,
   UNASSIGNED_COLOUR,
@@ -106,67 +107,181 @@ export function MapView({
     if (n) reveal(n.x, n.y, n.width, n.height);
   }, [selectedStepId, layout, reveal]);
 
-  // ---- lane header dragging
-  const [drag, setDrag] = useState<{ laneId: string; pos: number } | null>(null);
-  const laneAxis = layout?.orientation === "horizontal" ? "y" : "x";
-  const dropIndex = useMemo(() => {
-    if (!drag || !layout) return -1;
-    const lanes = layout.lanes;
-    let idx = lanes.length - 1;
-    for (let i = 0; i < lanes.length; i++) {
-      const ln = lanes[i];
-      const start = laneAxis === "y" ? ln.y : ln.x;
-      const size = laneAxis === "y" ? ln.height : ln.width;
-      if (drag.pos < start + size / 2) {
-        idx = i;
+  // ---- reordering lanes and the organisation boxes that group them
+  const horizontal = layout?.orientation === "horizontal";
+  const laneIndex = useMemo(
+    () => new Map((layout?.lanes ?? []).map((l, i) => [l.id, i])),
+    [layout],
+  );
+  /** Lanes that can be reordered: every lane but Unassigned, which stays last. */
+  const partyLaneCount = (layout?.lanes ?? []).filter((l) => l.id !== UNASSIGNED_LANE).length;
+  const spanOfLanes = (laneIds: string[]): Span => ({
+    start: laneIndex.get(laneIds[0]) ?? 0,
+    end: laneIndex.get(laneIds[laneIds.length - 1]) ?? 0,
+  });
+  const groupSpans = (layout?.groups ?? []).map((g) => spanOfLanes(g.laneIds));
+  /** The blocks a block can be reordered among: its neighbours inside the same organisation box. */
+  const siblingsOf = (span: Span) => siblingSpans(span, groupSpans, partyLaneCount);
+  /** Where a block starts and ends across the lanes. */
+  const extentOf = (span: Span): [number, number] => {
+    const a = layout!.lanes[span.start];
+    const b = layout!.lanes[span.end];
+    return horizontal ? [a.y, b.y + b.height] : [a.x, b.x + b.width];
+  };
+
+  const [drag, setDrag] = useState<{ span: Span; pos: number } | null>(null);
+  const inDrag = (span: Span) =>
+    !!drag && span.start >= drag.span.start && span.end <= drag.span.end;
+  let drop: { siblings: Span[]; from: number; to: number } | null = null;
+  if (drag && layout) {
+    const siblings = siblingsOf(drag.span);
+    let to = siblings.length - 1;
+    for (let i = 0; i < siblings.length; i++) {
+      const [start, end] = extentOf(siblings[i]);
+      if (drag.pos < (start + end) / 2) {
+        to = i;
         break;
       }
     }
-    return idx;
-  }, [drag, layout, laneAxis]);
+    drop = { siblings, from: siblingIndex(siblings, drag.span), to };
+  }
 
   const toContent = (clientX: number, clientY: number) => {
     const rect = containerRef.current!.getBoundingClientRect();
     return { x: (clientX - rect.left - t.x) / t.k, y: (clientY - rect.top - t.y) / t.k };
   };
+  const dragPos = (e: React.PointerEvent) => {
+    const p = toContent(e.clientX, e.clientY);
+    return horizontal ? p.y : p.x;
+  };
 
-  const onHeaderPointerDown = (e: React.PointerEvent, laneId: string) => {
-    if (!layout || layout.lanes.length < 2) return;
+  /** Move one block to another place among its siblings, keeping lanes with no steps after the drawn ones. */
+  const reorder = (siblings: Span[], from: number, to: number) => {
+    if (!layout || from < 0 || to < 0 || to >= siblings.length || from === to) return;
+    const visible = layout.lanes.map((l) => l.id).filter((id) => id !== UNASSIGNED_LANE);
+    const hidden = process.laneOrder.filter((id) => !visible.includes(id));
+    onReorderLanes([...moveSpan(visible, siblings, from, to), ...hidden]);
+  };
+  const onHandlePointerDown = (e: React.PointerEvent, span: Span) => {
+    if (!layout || siblingsOf(span).length < 2) return;
     e.stopPropagation();
     e.preventDefault();
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
-    const p = toContent(e.clientX, e.clientY);
-    setDrag({ laneId, pos: laneAxis === "y" ? p.y : p.x });
+    setDrag({ span, pos: dragPos(e) });
   };
-  const onHeaderPointerMove = (e: React.PointerEvent) => {
-    if (!drag) return;
-    const p = toContent(e.clientX, e.clientY);
-    setDrag({ ...drag, pos: laneAxis === "y" ? p.y : p.x });
+  const onHandlePointerMove = (e: React.PointerEvent) => {
+    if (drag) setDrag({ ...drag, pos: dragPos(e) });
   };
-  const onHeaderPointerUp = () => {
-    if (!drag || !layout) return;
-    const visible = layout.lanes.map((l) => l.id);
-    const from = visible.indexOf(drag.laneId);
-    const to = dropIndex;
+  const onHandlePointerUp = () => {
+    if (!drag || !drop) return;
     setDrag(null);
-    if (from < 0 || to < 0 || from === to || drag.laneId === UNASSIGNED_LANE) return;
-    const reordered = [...visible];
-    reordered.splice(from, 1);
-    reordered.splice(to, 0, drag.laneId);
-    // Keep hidden lanes (zero steps) in laneOrder, after the visible ones, preserving their order.
-    const hidden = process.laneOrder.filter((id) => !visible.includes(id));
-    onReorderLanes([...reordered.filter((id) => id !== UNASSIGNED_LANE), ...hidden]);
+    reorder(drop.siblings, drop.from, drop.to);
+  };
+  const moveBlock = (span: Span, delta: -1 | 1) => {
+    const siblings = siblingsOf(span);
+    const i = siblingIndex(siblings, span);
+    reorder(siblings, i, i + delta);
   };
 
-  const moveLaneByKeyboard = (laneId: string, delta: -1 | 1) => {
-    if (!layout) return;
-    const visible = layout.lanes.map((l) => l.id).filter((id) => id !== UNASSIGNED_LANE);
-    const i = visible.indexOf(laneId);
-    const j = i + delta;
-    if (i < 0 || j < 0 || j >= visible.length) return;
-    [visible[i], visible[j]] = [visible[j], visible[i]];
-    const hidden = process.laneOrder.filter((id) => !visible.includes(id));
-    onReorderLanes([...visible, ...hidden]);
+  /**
+   * The handle of a block, a lane title or an organisation box: drag it, or
+   * use the arrow keys or the buttons that appear on hover, to reorder the
+   * block among its neighbours.
+   */
+  const handle = (o: {
+    span: Span;
+    /** "Lane Sales" or "Finance": what the block is, for screen readers. */
+    label: string;
+    /** The same, as it reads after "Move": "lane Sales". */
+    moveLabel: string;
+    box: { x: number; y: number; width: number; height: number };
+    /** Buttons sit inside the box (organisation boxes) or just past its end (lane titles). */
+    buttons: "inside" | "outside";
+    kind: "lane" | "group";
+    movable: boolean;
+    children: ReactNode;
+  }) => {
+    const siblings = o.movable ? siblingsOf(o.span) : [];
+    const at = siblingIndex(siblings, o.span);
+    const canBack = at > 0;
+    const canFwd = at >= 0 && at < siblings.length - 1;
+    const endX = o.box.x + o.box.width;
+    const endY = o.box.y + o.box.height;
+    // Buttons line up along the lane axis at the far end of the box.
+    const ax = o.buttons === "inside" ? o.box.x + o.box.width / 2 : endX + 14;
+    const ay = o.buttons === "inside" ? o.box.y + o.box.height / 2 : endY + 14;
+    const moveButton = (delta: -1 | 1) => {
+      const cx = horizontal ? ax : delta < 0 ? endX - 33 : endX - 13;
+      const cy = horizontal ? (delta < 0 ? endY - 33 : endY - 13) : ay;
+      const way = horizontal ? (delta < 0 ? "up" : "down") : delta < 0 ? "left" : "right";
+      // Chevron pointing along the lane axis in the move direction.
+      const d = horizontal
+        ? delta < 0
+          ? `M${cx - 4},${cy + 2} L${cx},${cy - 2} L${cx + 4},${cy + 2}`
+          : `M${cx - 4},${cy - 2} L${cx},${cy + 2} L${cx + 4},${cy - 2}`
+        : delta < 0
+          ? `M${cx + 2},${cy - 4} L${cx - 2},${cy} L${cx + 2},${cy + 4}`
+          : `M${cx - 2},${cy - 4} L${cx + 2},${cy} L${cx - 2},${cy + 4}`;
+      return (
+        <g
+          role="button"
+          tabIndex={0}
+          aria-label={`Move ${o.moveLabel} ${way}`}
+          {...{ [`data-${o.kind}-move`]: delta < 0 ? "back" : "forward" }}
+          data-screen-only
+          className="cursor-pointer opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+          style={{ outline: "none" }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            moveBlock(o.span, delta);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              e.stopPropagation();
+              moveBlock(o.span, delta);
+            }
+          }}
+        >
+          <rect x={cx - 9} y={cy - 9} width={18} height={18} rx={4} fill="transparent" />
+          <path d={d} fill="none" stroke="var(--text)" strokeWidth={2} strokeLinecap="round" />
+        </g>
+      );
+    };
+    return (
+      <g
+        className={o.movable ? "group cursor-grab" : "group"}
+        onPointerDown={(e) => o.movable && onHandlePointerDown(e, o.span)}
+        tabIndex={o.movable ? 0 : -1}
+        role="button"
+        aria-label={`${o.label}. Use arrow keys to reorder.`}
+        onKeyDown={(e) => {
+          if (!o.movable) return;
+          if (e.key === (horizontal ? "ArrowUp" : "ArrowLeft")) moveBlock(o.span, -1);
+          if (e.key === (horizontal ? "ArrowDown" : "ArrowRight")) moveBlock(o.span, 1);
+        }}
+        style={{ outline: "none" }}
+      >
+        {o.children}
+        {(canBack || canFwd) && (
+          <rect
+            data-screen-only
+            className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+            x={horizontal ? ax - 10 : endX - 44}
+            y={horizontal ? endY - 44 : ay - 10}
+            width={horizontal ? 20 : 40}
+            height={horizontal ? 40 : 20}
+            rx={6}
+            fill="var(--surface)"
+            stroke="var(--border)"
+            style={{ pointerEvents: "none" }}
+          />
+        )}
+        {canBack && moveButton(-1)}
+        {canFwd && moveButton(1)}
+      </g>
+    );
   };
 
   const empty = !layout || layout.nodes.length === 0;
@@ -247,13 +362,13 @@ export function MapView({
         onPointerDown={pz.onPointerDown}
         onPointerMove={(e) => {
           pz.onPointerMove(e);
-          onHeaderPointerMove(e);
+          onHandlePointerMove(e);
         }}
         onPointerUp={(e) => {
           const moved = pz.onPointerUp();
           if (moved) userAdjusted.current = true;
           if (drag) {
-            onHeaderPointerUp();
+            onHandlePointerUp();
             return;
           }
           if (moved) return;
@@ -320,71 +435,12 @@ export function MapView({
           </pattern>
         </defs>
         <g transform={`translate(${t.x}, ${t.y}) scale(${t.k})`}>
-          {layout?.lanes.map((lane, i) => {
+          {layout?.lanes.map((lane) => {
             const c = laneColour(lane.id);
-            const horizontal = layout.orientation === "horizontal";
-            const hx = lane.header.x + lane.header.width / 2;
-            const hy = lane.header.y + lane.header.height / 2;
-            const isDragging = drag?.laneId === lane.id;
-            // Move buttons at the far end of the header band: the party lanes only,
-            // "back" hidden on the first lane and "forward" on the last.
-            const partyLanes = layout.lanes.filter((l) => l.id !== UNASSIGNED_LANE);
-            const pi = partyLanes.findIndex((l) => l.id === lane.id);
-            const canBack = pi > 0;
-            const canFwd = pi >= 0 && pi < partyLanes.length - 1;
-            const name = laneName(lane.id);
-            const endX = lane.header.x + lane.header.width;
-            const endY = lane.header.y + lane.header.height;
-            const moveButton = (delta: -1 | 1, cx: number, cy: number) => {
-              const label = horizontal
-                ? delta < 0
-                  ? `Move lane ${name} up`
-                  : `Move lane ${name} down`
-                : delta < 0
-                  ? `Move lane ${name} left`
-                  : `Move lane ${name} right`;
-              // Chevron pointing along the lane axis in the move direction.
-              const d = horizontal
-                ? delta < 0
-                  ? `M${cx - 4},${cy + 2} L${cx},${cy - 2} L${cx + 4},${cy + 2}`
-                  : `M${cx - 4},${cy - 2} L${cx},${cy + 2} L${cx + 4},${cy - 2}`
-                : delta < 0
-                  ? `M${cx + 2},${cy - 4} L${cx - 2},${cy} L${cx + 2},${cy + 4}`
-                  : `M${cx - 2},${cy - 4} L${cx + 2},${cy} L${cx - 2},${cy + 4}`;
-              return (
-                <g
-                  role="button"
-                  tabIndex={0}
-                  aria-label={label}
-                  data-lane-move={delta < 0 ? "back" : "forward"}
-                  className="cursor-pointer opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
-                  style={{ outline: "none" }}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    moveLaneByKeyboard(lane.id, delta);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      moveLaneByKeyboard(lane.id, delta);
-                    }
-                  }}
-                >
-                  <rect x={cx - 9} y={cy - 9} width={18} height={18} rx={4} fill="transparent" />
-                  <path
-                    d={d}
-                    fill="none"
-                    stroke="var(--text)"
-                    strokeWidth={2}
-                    strokeLinecap="round"
-                  />
-                </g>
-              );
-            };
+            const i = laneIndex.get(lane.id) ?? 0;
+            const span = { start: i, end: i };
             return (
-              <g key={lane.id} data-lane-id={lane.id} opacity={isDragging ? 0.6 : 1}>
+              <g key={lane.id} data-lane-id={lane.id} opacity={inDrag(span) ? 0.6 : 1}>
                 <rect
                   x={lane.x}
                   y={lane.y}
@@ -393,126 +449,87 @@ export function MapView({
                   fill={withAlpha(c.fill, 0.09)}
                 />
                 <line
-                  x1={lane.x}
+                  x1={horizontal ? lane.x : lane.x + lane.width}
                   y1={horizontal ? lane.y + lane.height : lane.y}
-                  x2={horizontal ? lane.x + lane.width : lane.x + lane.width}
+                  x2={lane.x + lane.width}
                   y2={lane.y + lane.height}
                   stroke="var(--border)"
                   strokeWidth={1}
-                  style={{ display: horizontal ? undefined : "none" }}
                 />
-                {!horizontal && (
-                  <line
-                    x1={lane.x + lane.width}
-                    y1={lane.y}
-                    x2={lane.x + lane.width}
-                    y2={lane.y + lane.height}
-                    stroke="var(--border)"
-                    strokeWidth={1}
-                  />
-                )}
-                <g
-                  className={lane.id === UNASSIGNED_LANE ? "group" : "group cursor-grab"}
-                  onPointerDown={(e) =>
-                    lane.id !== UNASSIGNED_LANE && onHeaderPointerDown(e, lane.id)
-                  }
-                  tabIndex={lane.id === UNASSIGNED_LANE ? -1 : 0}
-                  role="button"
-                  aria-label={`Lane ${laneName(lane.id)}. Use arrow keys to reorder.`}
-                  onKeyDown={(e) => {
-                    const back = horizontal ? "ArrowUp" : "ArrowLeft";
-                    const fwd = horizontal ? "ArrowDown" : "ArrowRight";
-                    if (e.key === back) moveLaneByKeyboard(lane.id, -1);
-                    if (e.key === fwd) moveLaneByKeyboard(lane.id, 1);
-                  }}
-                  style={{ outline: "none" }}
-                >
-                  <rect
-                    x={lane.header.x}
-                    y={lane.header.y}
-                    width={lane.header.width}
-                    height={lane.header.height}
-                    fill={c.fill}
-                  />
-                  {c.pattern !== "none" && (
-                    <rect
-                      x={lane.header.x}
-                      y={lane.header.y}
-                      width={lane.header.width}
-                      height={lane.header.height}
-                      fill={c.pattern === "stripe" ? "url(#lane-stripe)" : "url(#lane-dot)"}
+                {handle({
+                  span,
+                  label: `Lane ${laneName(lane.id)}`,
+                  moveLabel: `lane ${laneName(lane.id)}`,
+                  box: lane.header,
+                  buttons: "outside",
+                  kind: "lane",
+                  movable: lane.id !== UNASSIGNED_LANE,
+                  children: (
+                    <Band
+                      box={lane.header}
+                      lines={lane.header.lines}
+                      rotated={horizontal}
+                      fill={c.fill}
+                      textFill={c.text}
+                      pattern={c.pattern}
                     />
-                  )}
-                  <text
-                    x={hx}
-                    y={hy}
-                    transform={horizontal ? `rotate(-90 ${hx} ${hy})` : undefined}
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                    fontSize={12}
-                    fontWeight={600}
-                    fill={c.text}
-                    style={{ pointerEvents: "none" }}
-                  >
-                    {lane.header.lines.map((line, li) => (
-                      <tspan
-                        key={li}
-                        x={hx}
-                        y={hy + (li - (lane.header.lines.length - 1) / 2) * 14}
-                      >
-                        {line}
-                      </tspan>
-                    ))}
-                  </text>
-                  {(canBack || canFwd) && (
-                    <rect
-                      className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
-                      x={horizontal ? endX + 4 : endX - 44}
-                      y={horizontal ? endY - 44 : endY + 4}
-                      width={horizontal ? 20 : 40}
-                      height={horizontal ? 40 : 20}
-                      rx={6}
-                      fill="var(--surface)"
-                      stroke="var(--border)"
-                      style={{ pointerEvents: "none" }}
-                    />
-                  )}
-                  {canBack &&
-                    (horizontal
-                      ? moveButton(-1, endX + 14, endY - 33)
-                      : moveButton(-1, endX - 33, endY + 14))}
-                  {canFwd &&
-                    (horizontal
-                      ? moveButton(1, endX + 14, endY - 13)
-                      : moveButton(1, endX - 13, endY + 14))}
-                </g>
-                {drag && dropIndex === i && (
-                  <line
-                    x1={lane.x}
-                    y1={
-                      horizontal
-                        ? dropIndex >
-                          layout.lanes.indexOf(layout.lanes.find((l) => l.id === drag.laneId)!)
-                          ? lane.y + lane.height
-                          : lane.y
-                        : lane.y
-                    }
-                    x2={horizontal ? lane.x + lane.width : lane.x}
-                    y2={
-                      horizontal
-                        ? dropIndex >
-                          layout.lanes.indexOf(layout.lanes.find((l) => l.id === drag.laneId)!)
-                          ? lane.y + lane.height
-                          : lane.y
-                        : lane.y + lane.height
-                    }
-                    stroke="var(--color-accent)"
-                    strokeWidth={3}
-                  />
-                )}
+                  ),
+                })}
               </g>
             );
           })}
+          {layout?.groups.map((g) => {
+            const span = spanOfLanes(g.laneIds);
+            return (
+              <g
+                key={g.key}
+                data-group-id={g.unitId}
+                data-group-column={g.column}
+                opacity={inDrag(span) ? 0.6 : 1}
+              >
+                {handle({
+                  span,
+                  label: g.name,
+                  moveLabel: g.name,
+                  box: g,
+                  buttons: "inside",
+                  kind: "group",
+                  movable: true,
+                  children: (
+                    <Band
+                      box={g}
+                      lines={g.lines}
+                      rotated={horizontal}
+                      fill="var(--surface)"
+                      textFill="var(--text)"
+                      stroke="var(--border-strong)"
+                      tooltip={g.name}
+                    />
+                  ),
+                })}
+              </g>
+            );
+          })}
+          {drop &&
+            layout &&
+            drop.to !== drop.from &&
+            (() => {
+              // A line where the dragged block would land.
+              const [start, end] = extentOf(drop.siblings[drop.to]);
+              const at = drop.to > drop.from ? end : start;
+              const ref = layout.lanes[0];
+              return (
+                <line
+                  data-drop-line
+                  x1={horizontal ? ref.x : at}
+                  y1={horizontal ? at : ref.y}
+                  x2={horizontal ? ref.x + ref.width : at}
+                  y2={horizontal ? at : ref.y + ref.height}
+                  stroke="var(--color-accent)"
+                  strokeWidth={3}
+                />
+              );
+            })()}
           {(["line", "label"] as const).map((part) =>
             layout?.edges.map((route) => {
               const e = edgeById.get(route.id);
@@ -588,70 +605,74 @@ export function MapView({
           view once its own title has scrolled off, and stops at the far end of
           its lane.
         */}
-        {pinLanes && layout && (
-          <g
-            data-pinned-lanes
-            transform={`translate(${t.x}, ${t.y}) scale(${t.k})`}
-            style={{ pointerEvents: "none" }}
-          >
-            {layout.lanes.map((lane) => {
-              const horizontal = layout.orientation === "horizontal";
-              const h = lane.header;
-              // Leading edge of the view in map coordinates.
-              const edge = horizontal ? -t.x / t.k : -t.y / t.k;
-              const home = horizontal ? h.x : h.y;
-              if (edge <= home) return null;
-              const far = horizontal
-                ? lane.x + lane.width - h.width
-                : lane.y + lane.height - h.height;
-              const at = Math.min(edge, far);
-              const x = horizontal ? at : h.x;
-              const y = horizontal ? h.y : at;
-              const cx = x + h.width / 2;
-              const cy = y + h.height / 2;
-              const c = laneColour(lane.id);
-              return (
-                <g key={lane.id} data-pinned-lane={lane.id}>
-                  <rect x={x} y={y} width={h.width} height={h.height} fill="var(--bg)" />
-                  <rect x={x} y={y} width={h.width} height={h.height} fill={c.fill} />
-                  {c.pattern !== "none" && (
-                    <rect
-                      x={x}
-                      y={y}
-                      width={h.width}
-                      height={h.height}
-                      fill={c.pattern === "stripe" ? "url(#lane-stripe)" : "url(#lane-dot)"}
+        {pinLanes &&
+          layout &&
+          layout.lanes.length > 0 &&
+          (() => {
+            // The titles and organisation boxes move as one block: from the
+            // leading edge of the view, stopping at the far end of the lanes.
+            const first = layout.lanes[0];
+            const head = horizontal
+              ? first.header.x + first.header.width
+              : first.header.y + first.header.height;
+            const edge = horizontal ? -t.x / t.k : -t.y / t.k;
+            const far = (horizontal ? first.x + first.width : first.y + first.height) - head;
+            const shift = Math.min(edge, far);
+            if (shift <= 0) return null;
+            const moved = <T extends { x: number; y: number; width: number; height: number }>(
+              b: T,
+            ) => ({
+              x: b.x + (horizontal ? shift : 0),
+              y: b.y + (horizontal ? 0 : shift),
+              width: b.width,
+              height: b.height,
+            });
+            return (
+              <g
+                data-pinned-lanes
+                transform={`translate(${t.x}, ${t.y}) scale(${t.k})`}
+                style={{ pointerEvents: "none" }}
+              >
+                {layout.lanes.map((lane) => {
+                  const box = moved(lane.header);
+                  const c = laneColour(lane.id);
+                  return (
+                    <g key={lane.id} data-pinned-lane={lane.id}>
+                      <rect {...box} fill="var(--bg)" />
+                      <Band
+                        box={box}
+                        lines={lane.header.lines}
+                        rotated={horizontal}
+                        fill={c.fill}
+                        textFill={c.text}
+                        pattern={c.pattern}
+                      />
+                      <line
+                        x1={horizontal ? box.x : box.x + box.width}
+                        y1={horizontal ? box.y + box.height : box.y}
+                        x2={box.x + box.width}
+                        y2={box.y + box.height}
+                        stroke="var(--border)"
+                        strokeWidth={1}
+                      />
+                    </g>
+                  );
+                })}
+                {layout.groups.map((g) => (
+                  <g key={g.key} data-pinned-group={g.unitId}>
+                    <Band
+                      box={moved(g)}
+                      lines={g.lines}
+                      rotated={horizontal}
+                      fill="var(--surface)"
+                      textFill="var(--text)"
+                      stroke="var(--border-strong)"
                     />
-                  )}
-                  <line
-                    x1={horizontal ? x : x + h.width}
-                    y1={horizontal ? y + h.height : y}
-                    x2={x + h.width}
-                    y2={y + h.height}
-                    stroke="var(--border)"
-                    strokeWidth={1}
-                  />
-                  <text
-                    x={cx}
-                    y={cy}
-                    transform={horizontal ? `rotate(-90 ${cx} ${cy})` : undefined}
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                    fontSize={12}
-                    fontWeight={600}
-                    fill={c.text}
-                  >
-                    {h.lines.map((line, li) => (
-                      <tspan key={li} x={cx} y={cy + (li - (h.lines.length - 1) / 2) * 14}>
-                        {line}
-                      </tspan>
-                    ))}
-                  </text>
-                </g>
-              );
-            })}
-          </g>
-        )}
+                  </g>
+                ))}
+              </g>
+            );
+          })()}
       </svg>
       {empty && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-[var(--text-muted)]">
@@ -692,5 +713,70 @@ export function MapView({
         </button>
       </div>
     </div>
+  );
+}
+
+/** A titled band: a lane title or an organisation box, its name running along the lane. */
+function Band({
+  box,
+  lines,
+  rotated,
+  fill,
+  textFill,
+  pattern = "none",
+  stroke,
+  tooltip,
+}: {
+  box: { x: number; y: number; width: number; height: number };
+  lines: string[];
+  /** Text reads bottom-to-top (lanes stacked top to bottom). */
+  rotated: boolean;
+  fill: string;
+  textFill: string;
+  pattern?: ResolvedColour["pattern"];
+  stroke?: string;
+  tooltip?: string;
+}) {
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  return (
+    <>
+      {tooltip && <title>{tooltip}</title>}
+      <rect
+        x={box.x}
+        y={box.y}
+        width={box.width}
+        height={box.height}
+        fill={fill}
+        stroke={stroke}
+        strokeWidth={stroke ? 1 : undefined}
+      />
+      {pattern !== "none" && (
+        <rect
+          x={box.x}
+          y={box.y}
+          width={box.width}
+          height={box.height}
+          fill={pattern === "stripe" ? "url(#lane-stripe)" : "url(#lane-dot)"}
+        />
+      )}
+      <text
+        x={cx}
+        y={cy}
+        transform={rotated ? `rotate(-90 ${cx} ${cy})` : undefined}
+        textAnchor="middle"
+        dominantBaseline="central"
+        fontSize={12}
+        fontWeight={600}
+        fill={textFill}
+        style={{ pointerEvents: "none" }}
+      >
+        {lines.map((line, li) => (
+          <tspan key={li} x={cx} y={cy + (li - (lines.length - 1) / 2) * 14}>
+            {line}
+          </tspan>
+        ))}
+      </text>
+    </>
   );
 }

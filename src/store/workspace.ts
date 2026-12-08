@@ -3,6 +3,7 @@ import { temporal } from "zundo";
 import { produce } from "immer";
 import type {
   NextLink,
+  Organisation,
   Party,
   Process,
   Step,
@@ -17,6 +18,16 @@ import {
   mergeParties as mergePartiesPure,
 } from "../model/party";
 import { assignOwners as assignOwnersPure } from "../model/share";
+import {
+  addUnit,
+  createOrganisation,
+  deleteUnit,
+  renameUnit,
+  setOrgLevels as setOrgLevelsPure,
+  setPartyUnit as setPartyUnitPure,
+  setTierName as setTierNamePure,
+  setUnitParent,
+} from "../model/org";
 import { mergeWorkspace } from "../model/import";
 import { applyAlignment as applyAlignmentPure, type AlignAction } from "../model/align";
 import {
@@ -104,6 +115,7 @@ export interface DocState {
   meta: Workspace["meta"];
   parties: Party[];
   teams: Team[];
+  org: Organisation;
   processes: Process[];
 }
 
@@ -171,6 +183,19 @@ export interface StoreState extends DocState {
   deleteParty: (partyId: string) => void;
   setPartyOverride: (partyId: string, colour: string | undefined) => void;
 
+  /** How many levels of the organisation the lane titles show (1 = the parties alone). */
+  setOrgLevels: (levels: number) => void;
+  /** What a grouping tier is called (tier 1 sits directly above the parties). */
+  setTierName: (tier: number, name: string) => void;
+  /** Add a unit, or find the one of that name already in that place. Returns its id. */
+  addOrgUnit: (name: string, tier: number, parentId?: string) => string | null;
+  renameOrgUnit: (unitId: string, name: string) => void;
+  setOrgUnitParent: (unitId: string, parentId: string | undefined) => void;
+  /** No-op while a party or another unit sits in the unit. */
+  deleteOrgUnit: (unitId: string) => void;
+  /** Place a party in a unit, or in none. */
+  setPartyUnit: (partyId: string, unitId: string | undefined) => void;
+
   /** Create a team; with `from`, it starts with that team's route in the given process. */
   addTeam: (name: string, from?: { teamId: string; processId: string }) => string;
   renameTeam: (teamId: string, name: string) => void;
@@ -229,6 +254,7 @@ export const useStore = create<StoreState>()(
               meta: state.meta,
               parties: state.parties,
               teams: state.teams,
+              org: state.org,
               processes: state.processes,
             },
             (d) => {
@@ -244,6 +270,7 @@ export const useStore = create<StoreState>()(
         meta: initial.meta,
         parties: initial.parties,
         teams: initial.teams,
+        org: initial.org,
         processes: initial.processes,
         view: initial.view,
         selectedStepId: null,
@@ -257,6 +284,7 @@ export const useStore = create<StoreState>()(
             meta: ws.meta,
             parties: ws.parties,
             teams: ws.teams,
+            org: ws.org,
             processes: ws.processes,
             view: ws.view,
             selectedStepId: null,
@@ -266,6 +294,7 @@ export const useStore = create<StoreState>()(
           edit((d) => {
             d.parties = merged.parties;
             d.teams = merged.teams;
+            d.org = merged.org;
             d.processes = merged.processes;
           });
           if (merged.activeProcessId)
@@ -519,6 +548,39 @@ export const useStore = create<StoreState>()(
             else delete p.colourOverride;
           }),
 
+        setOrgLevels: (levels) =>
+          edit((d) => {
+            d.org = setOrgLevelsPure(d.org, levels);
+          }),
+        setTierName: (tier, name) =>
+          edit((d) => {
+            d.org = setTierNamePure(d.org, tier, name);
+          }, true),
+        addOrgUnit: (name, tier, parentId) => {
+          const added = addUnit(get().org, name, tier, parentId);
+          if (added.org !== get().org)
+            edit((d) => {
+              d.org = added.org;
+            });
+          return added.id;
+        },
+        renameOrgUnit: (unitId, name) =>
+          edit((d) => {
+            d.org = renameUnit(d.org, unitId, name);
+          }),
+        setOrgUnitParent: (unitId, parentId) =>
+          edit((d) => {
+            d.org = setUnitParent(d.org, unitId, parentId);
+          }),
+        deleteOrgUnit: (unitId) =>
+          edit((d) => {
+            d.org = deleteUnit(d.org, unitId, d.parties);
+          }),
+        setPartyUnit: (partyId, unitId) =>
+          edit((d) => {
+            d.parties = setPartyUnitPure(d.parties, d.org, partyId, unitId);
+          }),
+
         addTeam: (name, from) => {
           const team = createTeam(name, get().teams);
           edit((d) => {
@@ -629,6 +691,7 @@ export const useStore = create<StoreState>()(
             meta: base.meta,
             parties: base.parties,
             teams: base.teams ?? [],
+            org: base.org ?? createOrganisation(),
             processes: base.processes,
             view: {
               ...base.view,
@@ -655,11 +718,13 @@ export const useStore = create<StoreState>()(
         meta: state.meta,
         parties: state.parties,
         teams: state.teams,
+        org: state.org,
         processes: state.processes,
       }),
       equality: (a, b) =>
         a.parties === b.parties &&
         a.teams === b.teams &&
+        a.org === b.org &&
         a.processes === b.processes &&
         a.meta === b.meta,
       limit: 200,
@@ -684,6 +749,7 @@ function asWorkspace(doc: DocState): Workspace {
     meta: doc.meta,
     parties: doc.parties,
     teams: doc.teams,
+    org: doc.org,
     processes: doc.processes,
     view: useStore.getState().view,
   };
@@ -696,6 +762,7 @@ export function selectWorkspace(s: StoreState): Workspace {
     meta: s.meta,
     parties: s.parties,
     teams: s.teams,
+    org: s.org,
     processes: s.processes,
     view: s.view,
   };

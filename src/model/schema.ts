@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Workspace } from "./types";
 import { nextColourIndex } from "./party";
+import { createOrganisation, MAX_ORG_LEVELS } from "./org";
 
 const nextLinkSchema = z.object({
   targetId: z.string(),
@@ -40,6 +41,24 @@ const partySchema = z.object({
     .string()
     .regex(/^#[0-9a-fA-F]{6}$/, "colourOverride must be a 6-digit hex colour")
     .optional(),
+  orgUnitId: z.string().optional(),
+});
+
+const orgUnitSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  tier: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_ORG_LEVELS - 1),
+  parentId: z.string().optional(),
+});
+
+const orgSchema = z.object({
+  levels: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+  tierNames: z.array(z.string()),
+  units: z.array(orgUnitSchema),
 });
 
 const teamSchema = z.object({
@@ -83,6 +102,8 @@ export const workspaceV1Schema = z.object({
   parties: z.array(partySchema),
   // Added with team variants; older files load with no teams.
   teams: z.array(teamSchema).default([]),
+  // Added with organisation levels; older files load showing the parties alone.
+  org: orgSchema.default(() => createOrganisation()),
   processes: z.array(processSchema),
   view: viewSchema,
 });

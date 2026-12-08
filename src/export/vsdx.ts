@@ -46,6 +46,7 @@ const NEUTRAL_EDGE = "#9ca3af";
 const TEXT = "#18181b";
 const MUTED = "#71717a";
 const BORDER = "#e4e4e7";
+const BORDER_STRONG = "#d4d4d8";
 const SURFACE = "#ffffff";
 const DANGER = "#dc2626";
 
@@ -245,6 +246,34 @@ function laneShapes(c: Ctx, ctx: VsdxContext): void {
         paragraph(1) +
         relGeometry(RECT) +
         `<Text>${esc(lane.header.lines.join("\n") || name)}</Text>`,
+    );
+  }
+  // Organisation boxes before the lane titles: the team, and the department it sits in.
+  for (const g of layout.groups) {
+    const tl = toPage(c, { x: g.x, y: g.y });
+    const w = g.width / PX;
+    const h = g.height / PX;
+    const rotated = layout.orientation === "horizontal";
+    const textW = rotated ? h : w;
+    const textH = rotated ? w : h;
+    addShape(
+      c,
+      xform(tl.x + w / 2, tl.y - h / 2, w, h) +
+        cell("LineColor", BORDER_STRONG) +
+        cell("LineWeight", 1 / 96) +
+        cell("FillForegnd", "#ffffff") +
+        cell("TxtPinX", w / 2, "Width*0.5") +
+        cell("TxtPinY", h / 2, "Height*0.5") +
+        cell("TxtWidth", textW) +
+        cell("TxtHeight", textH) +
+        cell("TxtLocPinX", textW / 2, "TxtWidth*0.5") +
+        cell("TxtLocPinY", textH / 2, "TxtHeight*0.5") +
+        cell("TxtAngle", rotated ? Math.PI / 2 : 0) +
+        character(9, TEXT, true) +
+        paragraph(1) +
+        relGeometry(RECT) +
+        properties([["Unit", "Organisation unit", g.name]]) +
+        `<Text>${esc(g.lines.join("\n") || g.name)}</Text>`,
     );
   }
 }

@@ -1,4 +1,5 @@
-import type { NextLink, Party, Process, Step, Team } from "../model/types";
+import type { NextLink, Organisation, Party, Process, Step, Team } from "../model/types";
+import { groupLanes, partyOrgPath } from "../model/org";
 import { effectiveTeams, teamNames } from "../model/team";
 import { buildAdjacency, canReachEnd } from "./analysis";
 import {
@@ -209,6 +210,7 @@ export function buildLayoutGraph(
   orientation: Orientation = "horizontal",
   annotations: Annotations = "full",
   teams: readonly Team[] = [],
+  org?: Organisation,
 ): LayoutGraph {
   const steps = [...process.steps].sort((a, b) => a.displayNo - b.displayNo);
   const byId = new Map(steps.map((s) => [s.id, s]));
@@ -368,12 +370,35 @@ export function buildLayoutGraph(
   }
 
   const used = new Set(nodes.map((n) => n.laneId));
-  const laneOrder = process.laneOrder.filter((id) => used.has(id));
+  let laneOrder = process.laneOrder.filter((id) => used.has(id));
   if (used.has(UNASSIGNED_LANE)) laneOrder.push(UNASSIGNED_LANE);
   // Lanes referenced by nodes but missing from laneOrder (should not happen) go before Unassigned.
   for (const id of used) {
     if (!laneOrder.includes(id))
       laneOrder.splice(laneOrder.length - (used.has(UNASSIGNED_LANE) ? 1 : 0), 0, id);
+  }
+
+  // Organisation boxes: lanes in the same unit are drawn together, so one box
+  // spans them. laneOrder itself is left as the user arranged it.
+  let laneGroups: LayoutGraph["laneGroups"];
+  if (org && org.levels > 1) {
+    const paths = new Map(
+      laneOrder.map((id) => [
+        id,
+        partyOrgPath(
+          parties.find((p) => p.id === id),
+          org,
+        ).map((u) => (u ? { id: u.id, name: u.name.trim() } : null)),
+      ]),
+    );
+    if ([...paths.values()].some((path) => path.some((u) => u !== null))) {
+      const partyLanes = laneOrder.filter((id) => id !== UNASSIGNED_LANE);
+      laneOrder = [
+        ...groupLanes(partyLanes, (id) => paths.get(id)!),
+        ...laneOrder.filter((id) => id === UNASSIGNED_LANE),
+      ];
+      laneGroups = Object.fromEntries(paths);
+    }
   }
 
   const laneNames: Record<string, string> = {};
@@ -384,7 +409,7 @@ export function buildLayoutGraph(
         : (parties.find((p) => p.id === id)?.name.trim() ?? "Unknown");
   }
 
-  return { laneOrder, laneNames, nodes, edges };
+  return { laneOrder, laneNames, ...(laneGroups ? { laneGroups } : {}), nodes, edges };
 }
 
 /**

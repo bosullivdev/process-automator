@@ -76,6 +76,7 @@ export function ExportMenu({ process, layout, graph, focus }: Props) {
             ws.view.orientation,
             ws.view.annotations,
             ws.teams,
+            ws.org,
           );
           const l = await requestLayout(g, ws.view.orientation);
           maps.push({ process: p, parties: ws.parties, teams, graph: g, layout: l, teamLine });

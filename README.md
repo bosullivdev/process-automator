@@ -102,6 +102,33 @@ a static site.
   one-click "Remove link".
 - **Parties**: the header's Parties button opens the registry: rename
   (workspace-wide), merge, delete (blocked while referenced), colour override.
+- **Organisation levels**: at the top of the Parties sheet, choose how many
+  levels the lane titles show. "Parties only" is the plain map. "2 levels"
+  adds a box before the lane titles for the team each party is in; "3 levels"
+  adds another before that for the department each team is in, so the titles
+  read like an organisation chart: a department box spans its teams, a team
+  box spans its parties' lanes, and every party still has its own lane. With
+  top-to-bottom flow the boxes sit above the titles instead. Only the levels
+  that are on are offered; switching a level off hides its boxes and keeps
+  the data, so switching it back on brings them back.
+  - The levels are called Department and Team to begin with; rename them
+    beside "Called" (Division, Squad…). These teams are places in the
+    organisation and have nothing to do with the Teams menu, which is about
+    variants of a process.
+  - Add departments and teams in the list under the level names, rename them
+    in place, and move a team with its department dropdown. A unit can only
+    be removed once no party or team sits in it.
+  - Place a party with "Sits in" on its row: in a team, or straight in a
+    department, or nowhere. A party with no team has its title reach back
+    over the team column; one placed nowhere reaches to the edge of the map.
+  - Lanes in the same unit are always drawn together, whatever the lane
+    order. Dragging a lane title, a team box or a department box (or the
+    arrow keys, or the buttons that appear on hover) reorders it among its
+    neighbours inside the same box, so a lane stays in its team and a team in
+    its department.
+  - The boxes are part of every map export (SVG, PNG, PDF, Visio, Excel).
+    Adding a file's processes to a workspace brings along the units of the
+    parties it adds; parties already in the registry stay where they are.
 - **Processes**: the header switcher adds, renames, duplicates and deletes
   processes.
 - **Workspaces**: the browser can hold several workspaces, each with its own

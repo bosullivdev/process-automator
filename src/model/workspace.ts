@@ -1,5 +1,6 @@
 import type { Process, Step, Workspace } from "./types";
 import { newId } from "./ids";
+import { createOrganisation } from "./org";
 
 export function nowIso(): string {
   return new Date().toISOString();
@@ -37,6 +38,7 @@ export function createEmptyWorkspace(name = "Untitled workspace"): Workspace {
     meta: { name, createdAt: ts, updatedAt: ts },
     parties: [],
     teams: [],
+    org: createOrganisation(),
     processes: [process],
     view: {
       orientation: "horizontal",
@@ -66,6 +68,7 @@ export function isWorkspaceEmpty(ws: Workspace): boolean {
   return (
     ws.parties.length === 0 &&
     ws.teams.length === 0 &&
+    ws.org.units.length === 0 &&
     ws.processes.every((p) => p.steps.length === 0) &&
     ws.processes.length <= 1
   );

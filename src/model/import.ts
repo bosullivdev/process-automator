@@ -1,11 +1,13 @@
-import type { Party, Process, Step, Team, Workspace } from "./types";
+import type { Organisation, Party, Process, Step, Team, Workspace } from "./types";
 import { newId } from "./ids";
+import { mergeUnits, unitChain } from "./org";
 import { createParty, normaliseName } from "./party";
 import { createTeam } from "./team";
 
 export interface Merged {
   parties: Party[];
   teams: Team[];
+  org: Organisation;
   processes: Process[];
   /** The first process added, to make it the active one. */
   activeProcessId: string | null;
@@ -17,19 +19,36 @@ export interface Merged {
  * trimmed); the rest are created with the next free colour. Every process
  * and step gets a fresh ID so a file can be added more than once, and an
  * added process whose name is already taken is marked "(imported)".
+ *
+ * The file's organisation units come along for the parties it adds: a party
+ * already in the registry stays where it sits, a new one keeps its place. The
+ * number of levels shown and their names stay as they are here.
  */
 export function mergeWorkspace(
-  current: Pick<Workspace, "parties" | "teams" | "processes">,
-  incoming: Pick<Workspace, "parties" | "teams" | "processes">,
+  current: Pick<Workspace, "parties" | "teams" | "processes" | "org">,
+  incoming: Pick<Workspace, "parties" | "teams" | "processes" | "org">,
 ): Merged {
   const parties = [...current.parties];
   const partyId = new Map<string, string>();
+  // Only units a new party sits in (and the units those sit in) are brought over.
+  const fresh = incoming.parties.filter(
+    (p) => !parties.some((q) => normaliseName(q.name) === normaliseName(p.name)),
+  );
+  const needed = new Set(
+    fresh.flatMap((p) => [...unitChain(p.orgUnitId, incoming.org.units).values()].map((u) => u.id)),
+  );
+  const { org, unitId } = mergeUnits(
+    current.org,
+    incoming.org.units.filter((u) => needed.has(u.id)),
+  );
   for (const p of incoming.parties) {
     const key = normaliseName(p.name);
     let match = parties.find((q) => normaliseName(q.name) === key);
     if (!match) {
       match = createParty(p.name, parties);
       if (p.colourOverride) match.colourOverride = p.colourOverride;
+      const unit = p.orgUnitId ? unitId.get(p.orgUnitId) : undefined;
+      if (unit) match.orgUnitId = unit;
       parties.push(match);
     }
     partyId.set(p.id, match.id);
@@ -90,5 +109,5 @@ export function mergeWorkspace(
     activeProcessId ??= proc.id;
   }
 
-  return { parties, teams, processes, activeProcessId };
+  return { parties, teams, org, processes, activeProcessId };
 }

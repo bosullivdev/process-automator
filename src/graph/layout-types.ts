@@ -67,6 +67,12 @@ export interface LayoutGraph {
   laneOrder: string[];
   /** Display name per lane id, used to size the lane header band. */
   laneNames?: Record<string, string>;
+  /**
+   * Organisation boxes drawn before the lane titles: per lane, the unit its
+   * party sits in at each shown tier, outermost first (null = none). Every
+   * lane has the same number of entries. Absent when no lane sits in a unit.
+   */
+  laneGroups?: Record<string, Array<{ id: string; name: string } | null>>;
   nodes: LayoutNode[];
   edges: LayoutEdge[];
 }
@@ -109,11 +115,30 @@ export interface LaneBox {
   header: { x: number; y: number; width: number; height: number; lines: string[] };
 }
 
+/** A box for an organisation unit, before the titles of the lanes it spans. */
+export interface GroupBox {
+  /** Unique among the boxes of one layout (a unit split by lane order has several). */
+  key: string;
+  unitId: string;
+  name: string;
+  /** Which tier column the box is in, 0 = outermost. */
+  column: number;
+  /** The neighbouring lanes the box spans, in order. */
+  laneIds: string[];
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** The name wrapped along the box, like a lane title. */
+  lines: string[];
+}
+
 export interface LayoutResult {
   width: number;
   height: number;
   orientation: Orientation;
   lanes: LaneBox[];
+  groups: GroupBox[];
   nodes: PositionedNode[];
   edges: RoutedEdge[];
 }

@@ -110,6 +110,8 @@ export async function buildExportSvg(ctx: ExportContext): Promise<string> {
   const clone = group?.cloneNode(true) as SVGGElement | null;
   if (clone) {
     clone.removeAttribute("transform");
+    // Controls that only appear on hover have no place in a file.
+    clone.querySelectorAll("[data-screen-only]").forEach((el) => el.remove());
     clone.querySelectorAll("[tabindex]").forEach((el) => el.removeAttribute("tabindex"));
     clone.querySelectorAll("[class]").forEach((el) => el.removeAttribute("class"));
     clone.querySelectorAll("[style]").forEach((el) => el.removeAttribute("style"));

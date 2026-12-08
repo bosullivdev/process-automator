@@ -1,5 +1,6 @@
 import type { ELK, ElkNode } from "elkjs/lib/elk-api";
 import type {
+  GroupBox,
   LabelSide,
   LaneBox,
   LayoutGraph,
@@ -34,6 +35,13 @@ const HEADER_LINE_H = 14;
 const HEADER_PAD_F = 11; // band padding either side of the lines (one line = 36)
 const HEADER_PAD_L = 12; // padding at both ends of the lane
 const HEADER_MAX_LINES = 3;
+/*
+ * Organisation boxes. Before the lane titles, one column per shown tier
+ * (outermost first) holds a box for each unit, spanning the lanes of the
+ * parties that sit in it. A column is as thick as the most lines any of its
+ * names needs; a name too long for its box is cut short with an ellipsis.
+ */
+const GROUP_MAX_LINES = 3;
 const MARGIN_F = 48; // space between header and first column (also a channel for back-edges into layer 0)
 const GAP_F = 64; // gap between layer columns (wider where an outcome label needs the room)
 const GAP_F_MAX = 220;
@@ -101,7 +109,7 @@ export async function layoutGraph(
     orientation === "horizontal" ? { x: f, y: l } : { x: l, y: f };
 
   if (graph.nodes.length === 0) {
-    return { width: 0, height: 0, orientation, lanes: [], nodes: [], edges: [] };
+    return { width: 0, height: 0, orientation, lanes: [], groups: [], nodes: [], edges: [] };
   }
 
   // ---- 1. ELK: layers and order. Uniform flow extent so x identifies the layer.
@@ -279,9 +287,66 @@ export async function layoutGraph(
   }
   const bandEnd = l;
 
+  // ---- 2b. Organisation boxes: runs of neighbouring lanes in the same unit.
+  const unitAt = (laneIndex: number, column: number) =>
+    graph.laneGroups?.[lanes[laneIndex].id]?.[column] ?? null;
+  const groupCols = Math.max(0, ...lanes.map((ln) => graph.laneGroups?.[ln.id]?.length ?? 0));
+  const runs: Array<{
+    column: number;
+    unit: { id: string; name: string };
+    first: number;
+    last: number;
+    lines: string[];
+  }> = [];
+  for (let c = 0; c < groupCols; c++) {
+    for (let i = 0; i < lanes.length; i++) {
+      const unit = unitAt(i, c);
+      if (!unit) continue;
+      const prev = runs[runs.length - 1];
+      // One box continues over the next lane only inside the same outer boxes.
+      const continues =
+        prev &&
+        prev.column === c &&
+        prev.last === i - 1 &&
+        prev.unit.id === unit.id &&
+        Array.from({ length: c }, (_, o) => o).every(
+          (o) => unitAt(i - 1, o)?.id === unitAt(i, o)?.id,
+        );
+      if (continues) prev.last = i;
+      else runs.push({ column: c, unit, first: i, last: i, lines: [] });
+    }
+  }
+  const groupColEnd: number[] = [];
+  for (let c = 0, f = 0; c < groupCols; c++) {
+    let most = 0;
+    for (const run of runs) {
+      if (run.column !== c) continue;
+      const extent = lanes[run.last].l1 - lanes[run.first].l0;
+      run.lines = wrapToWidth(
+        run.unit.name,
+        extent - HEADER_PAD_L * 2,
+        HEADER_FONT,
+        GROUP_MAX_LINES,
+        HEADER_WEIGHT,
+      );
+      most = Math.max(most, run.lines.length, 1);
+    }
+    // A tier no lane uses takes no room.
+    f += most ? most * HEADER_LINE_H + HEADER_PAD_F * 2 : 0;
+    groupColEnd.push(f);
+  }
+  /** Where a box in `column` (the lane title when column = groupCols) starts: after the lane's next box out. */
+  const boxStart = (laneIndex: number, column: number): number => {
+    for (let o = column - 1; o >= 0; o--) if (unitAt(laneIndex, o)) return groupColEnd[o];
+    return 0;
+  };
+  const GROUPS = groupColEnd[groupCols - 1] ?? 0;
+
   // Header band thickness: enough for the most lines any lane needs, one line at least.
-  const HEADER =
+  const TITLE =
     Math.max(1, ...lanes.map((ln) => ln.lines.length)) * HEADER_LINE_H + HEADER_PAD_F * 2;
+  // Everything before the first column: the organisation boxes, then the lane titles.
+  const HEADER = GROUPS + TITLE;
   // The gap after a layer is wide enough to carry the outcome labels of the
   // decisions in that layer on a run of their own arrow.
   const gapWidth: number[] = Array.from({ length: Math.max(0, layerCount - 1) }, () => GAP_F);
@@ -975,11 +1040,13 @@ export async function layoutGraph(
   const backRails = backIndex;
   const lEnd = bandEnd + (backRails > 0 ? BACK_STEP * (backRails + 1) : 0) + 8;
 
-  const laneBoxes: LaneBox[] = lanes.map((ln) => {
+  const laneBoxes: LaneBox[] = lanes.map((ln, i) => {
     const p = toXY(0, ln.l0);
     const size = toXY(fEnd, ln.l1 - ln.l0);
-    const hp = toXY(0, ln.l0);
-    const hs = toXY(HEADER, ln.l1 - ln.l0);
+    // The title reaches back over any tier the lane's party has no unit in.
+    const titleStart = boxStart(i, groupCols);
+    const hp = toXY(titleStart, ln.l0);
+    const hs = toXY(HEADER - titleStart, ln.l1 - ln.l0);
     return {
       id: ln.id,
       x: p.x,
@@ -987,6 +1054,29 @@ export async function layoutGraph(
       width: size.x,
       height: size.y,
       header: { x: hp.x, y: hp.y, width: hs.x, height: hs.y, lines: ln.lines },
+    };
+  });
+
+  const groupBoxes: GroupBox[] = runs.map((run) => {
+    const f0 = Math.max(
+      ...Array.from({ length: run.last - run.first + 1 }, (_, k) =>
+        boxStart(run.first + k, run.column),
+      ),
+    );
+    const l0 = lanes[run.first].l0;
+    const p = toXY(f0, l0);
+    const size = toXY(groupColEnd[run.column] - f0, lanes[run.last].l1 - l0);
+    return {
+      key: `${run.column}:${run.unit.id}:${lanes[run.first].id}`,
+      unitId: run.unit.id,
+      name: run.unit.name,
+      column: run.column,
+      laneIds: lanes.slice(run.first, run.last + 1).map((ln) => ln.id),
+      x: p.x,
+      y: p.y,
+      width: size.x,
+      height: size.y,
+      lines: run.lines,
     };
   });
 
@@ -1092,6 +1182,7 @@ export async function layoutGraph(
     height: total.y,
     orientation,
     lanes: laneBoxes,
+    groups: groupBoxes,
     nodes: positioned,
     edges,
   };

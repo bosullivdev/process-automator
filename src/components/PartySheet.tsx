@@ -3,6 +3,8 @@ import { createPortal } from "react-dom";
 import type { Party } from "../model/types";
 import { isPartyReferenced, partyUsage } from "../model/party";
 import { useStore } from "../store/workspace";
+import { unitLabel, unitOptions } from "../model/org";
+import { OrgPanel } from "./OrgPanel";
 import { PartySwatch } from "./ui/PartySwatch";
 
 interface Props {
@@ -18,6 +20,9 @@ export function PartySheet({ open, onClose }: Props) {
   const deleteParty = useStore((s) => s.deleteParty);
   const setPartyOverride = useStore((s) => s.setPartyOverride);
   const addParty = useStore((s) => s.addParty);
+  const org = useStore((s) => s.org);
+  const setPartyUnit = useStore((s) => s.setPartyUnit);
+  const placements = useMemo(() => unitOptions(org), [org]);
   const [newName, setNewName] = useState("");
   const [merging, setMerging] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -36,6 +41,10 @@ export function PartySheet({ open, onClose }: Props) {
   const row = (p: Party) => {
     const usage = partyUsage(p.id, processes);
     const referenced = usage.some((u) => u.asOwner > 0 || u.asContributor > 0);
+    // A party placed in a unit of a level that is switched off keeps its place.
+    const hiddenUnit = placements.some((o) => o.id === p.orgUnitId)
+      ? undefined
+      : org.units.find((u) => u.id === p.orgUnitId);
     return (
       <li
         key={p.id}
@@ -81,6 +90,29 @@ export function PartySheet({ open, onClose }: Props) {
             )}
           </label>
         </div>
+        {org.levels > 1 && (
+          <label className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+            <span className="shrink-0">Sits in</span>
+            <select
+              className="input h-7 flex-1 text-xs"
+              aria-label={`${p.name} sits in`}
+              value={p.orgUnitId ?? ""}
+              onChange={(e) => setPartyUnit(p.id, e.target.value || undefined)}
+            >
+              <option value="">Not placed</option>
+              {placements.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.label}
+                </option>
+              ))}
+              {hiddenUnit && (
+                <option value={hiddenUnit.id}>
+                  {unitLabel(hiddenUnit, org.units)} (level not shown)
+                </option>
+              )}
+            </select>
+          </label>
+        )}
         <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
           <span className="flex-1 truncate">
             {referenced
@@ -206,21 +238,24 @@ export function PartySheet({ open, onClose }: Props) {
             Add
           </button>
         </form>
-        <div className="min-h-0 flex-1 overflow-auto p-3">
-          {parties.length === 0 && (
-            <p className="text-sm text-[var(--text-muted)]">
-              No parties yet. Type an owner in the table to create one.
-            </p>
-          )}
-          {used.length > 0 && <ul className="flex flex-col gap-2">{used.map(row)}</ul>}
-          {unused.length > 0 && (
-            <>
-              <h3 className="mt-4 mb-2 text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
-                Unused
-              </h3>
-              <ul className="flex flex-col gap-2">{unused.map(row)}</ul>
-            </>
-          )}
+        <div className="min-h-0 flex-1 overflow-auto">
+          <OrgPanel />
+          <div className="p-3">
+            {parties.length === 0 && (
+              <p className="text-sm text-[var(--text-muted)]">
+                No parties yet. Type an owner in the table to create one.
+              </p>
+            )}
+            {used.length > 0 && <ul className="flex flex-col gap-2">{used.map(row)}</ul>}
+            {unused.length > 0 && (
+              <>
+                <h3 className="mt-4 mb-2 text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
+                  Unused
+                </h3>
+                <ul className="flex flex-col gap-2">{unused.map(row)}</ul>
+              </>
+            )}
+          </div>
         </div>
       </div>
     </div>,

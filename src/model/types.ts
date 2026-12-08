@@ -8,8 +8,39 @@ export interface Workspace {
   parties: Party[];
   /** Variants of a process: steps and links can be scoped to some teams only. */
   teams: Team[];
+  /** Where the parties sit in the organisation, and how many levels of it the map shows. */
+  org: Organisation;
   processes: Process[];
   view: ViewSettings;
+}
+
+/**
+ * The organisation the parties sit in. Each lane's title can be preceded by
+ * boxes for the units its party belongs to (its team, then that team's
+ * department), so the lane titles read as an organisation chart.
+ */
+export interface Organisation {
+  /**
+   * How many levels the lane titles show: 1 = the parties alone, 2 = one
+   * grouping level before them, 3 = two. Units of a level that is switched
+   * off are kept, just not shown or offered.
+   */
+  levels: OrgLevels;
+  /** What each grouping tier is called, nearest the parties first: ["Team", "Department"]. */
+  tierNames: string[];
+  units: OrgUnit[];
+}
+
+export type OrgLevels = 1 | 2 | 3;
+
+/** A box parties sit in: a team (tier 1) or a department of teams (tier 2). */
+export interface OrgUnit {
+  id: string;
+  name: string;
+  /** 1 = directly above the parties, 2 = above tier 1. */
+  tier: number;
+  /** The unit one tier up that this one belongs to, if any. */
+  parentId?: string;
 }
 
 /**
@@ -28,6 +59,8 @@ export interface Party {
   name: string;
   colourIndex: number; // index into palette, see "Party colours"
   colourOverride?: string; // hex, workspace-wide manual override
+  /** The organisation unit the party sits in (see Organisation); absent = none. */
+  orgUnitId?: string;
 }
 
 export interface Process {
