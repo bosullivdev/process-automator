@@ -243,3 +243,45 @@ describe("cycle breaking with lane copies", () => {
     expect(fwd.points).toHaveLength(2);
   });
 });
+
+describe("rows of a lane that holds a shared step", () => {
+  it("puts the shared step's copy on the side facing its other copies", async () => {
+    const a = party("A", 0);
+    const b = party("B", 1);
+    const c = party("C", 2);
+    // s -> agree(B) -> act(B + C) and code(B); both then lead on to their own ends.
+    const build = (laneOrder: string[], coOwner: string) =>
+      process(
+        [
+          step({ id: "s", displayNo: 1, type: "start", ownerId: b.id, next: [{ targetId: "g" }] }),
+          step({
+            id: "g",
+            displayNo: 2,
+            ownerId: b.id,
+            next: [{ targetId: "act" }, { targetId: "code" }],
+          }),
+          step({
+            id: "act",
+            displayNo: 3,
+            ownerId: b.id,
+            coOwnerIds: [coOwner],
+            next: [{ targetId: "e1" }],
+          }),
+          step({ id: "code", displayNo: 4, ownerId: b.id, next: [{ targetId: "e2" }] }),
+          step({ id: "e1", displayNo: 5, type: "end", ownerId: coOwner }),
+          step({ id: "e2", displayNo: 6, type: "end", ownerId: b.id }),
+        ],
+        { laneOrder },
+      );
+    const y = async (proc: ReturnType<typeof build>, id: string) => {
+      const r = await layoutGraph(buildLayoutGraph(proc, [a, b, c], "simple"), "horizontal", elk);
+      return r.nodes.find((n) => n.id === id)!.y;
+    };
+    // Copy in the lane after: the shared step sits last in B, next to it, below the step B holds alone.
+    const after = build([a.id, b.id, c.id], c.id);
+    expect(await y(after, "act")).toBeGreaterThan(await y(after, "code"));
+    // Copy in the lane before: the shared step sits first in B.
+    const before = build([a.id, b.id, c.id], a.id);
+    expect(await y(before, "act")).toBeLessThan(await y(before, "code"));
+  });
+});

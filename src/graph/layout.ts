@@ -56,6 +56,8 @@ const labelWidth = (text: string) => text.length * 10 * 0.58 + 14;
 
 interface FLNode {
   id: string;
+  /** The step the node draws; a step shared between parties has a node in each one's lane. */
+  stepId: string;
   layer: number;
   order: number; // ELK order within layer
   laneId: string;
@@ -152,6 +154,7 @@ export async function layoutGraph(
     const aLHalf = (horizontal ? n.shapeHeight : n.shapeWidth) / 2;
     nodes.set(n.id, {
       id: n.id,
+      stepId: n.stepId,
       layer: layerOfX.get(Math.round(c.x ?? 0)) ?? 0,
       order: c.y ?? 0,
       laneId: n.laneId,
@@ -195,6 +198,36 @@ export async function layoutGraph(
   // step has one such successor and the successor one such predecessor.
   // Rows are then dealt out per lane in ELK order: each chain takes the first
   // row whose layers it does not share with a chain already there.
+  //
+  // A step shared between parties is the exception to ELK order. It has a
+  // copy in each party's lane, and its copy takes the side of the lane that
+  // faces the other copies, so the copies sit together across the lane
+  // boundary. A step the lane holds on its own in the same layer goes on the
+  // far side instead of between them, where its arrows would run through the
+  // fan-out to the copies and the join after them.
+  const laneIndex = new Map(graph.laneOrder.map((id, i) => [id, i]));
+  const stepLanes = new Map<string, Set<number>>();
+  for (const n of graph.nodes) {
+    const i = laneIndex.get(n.laneId);
+    if (i !== undefined) stepLanes.set(n.stepId, (stepLanes.get(n.stepId) ?? new Set()).add(i));
+  }
+  /**
+   * Which side of its lane a chain belongs on: -1 (first rows) when its steps
+   * have copies only in lanes before this one, 1 (last rows) when only in
+   * lanes after, 0 when it has none or has them on both sides.
+   */
+  const pullOf = (run: FLNode[]): number => {
+    let before = false;
+    let after = false;
+    for (const n of run) {
+      const own = laneIndex.get(n.laneId) ?? 0;
+      for (const i of stepLanes.get(n.stepId) ?? []) {
+        if (i < own) before = true;
+        if (i > own) after = true;
+      }
+    }
+    return before === after ? 0 : after ? 1 : -1;
+  };
   const chainOut = new Map<string, Set<string>>();
   const chainIn = new Map<string, Set<string>>();
   for (const e of graph.edges) {
@@ -252,19 +285,30 @@ export async function layoutGraph(
     const runs = [...new Set(laneNodes.map((n) => runOf.get(n.id)!))]
       .map((run) => ({
         run,
+        pull: pullOf(run),
         order: run.reduce((sum, n) => sum + n.order, 0) / run.length,
         first: Math.min(...run.map((n) => n.layer)),
       }))
       .sort(
-        (a, b) => a.order - b.order || a.first - b.first || a.run[0].id.localeCompare(b.run[0].id),
+        (a, b) =>
+          a.pull - b.pull ||
+          a.order - b.order ||
+          a.first - b.first ||
+          a.run[0].id.localeCompare(b.run[0].id),
       );
-    const tracks: Array<Set<number>> = [];
-    for (const { run } of runs) {
-      let row = tracks.findIndex((taken) => run.every((n) => !taken.has(n.layer)));
-      if (row < 0) row = tracks.push(new Set()) - 1;
+    // Per row, the pull of the chain in each layer it holds.
+    const tracks: Array<Map<number, number>> = [];
+    for (const { run, pull } of runs) {
+      // Never above a chain in one of its layers that belongs nearer the lane's start.
+      let from = 0;
+      tracks.forEach((taken, i) => {
+        if (run.some((n) => (taken.get(n.layer) ?? pull) < pull)) from = i + 1;
+      });
+      let row = tracks.findIndex((taken, i) => i >= from && run.every((n) => !taken.has(n.layer)));
+      if (row < 0) row = tracks.push(new Map()) - 1;
       for (const n of run) {
         n.row = row;
-        tracks[row].add(n.layer);
+        tracks[row].set(n.layer, pull);
       }
     }
     const rows = Math.max(1, tracks.length);
