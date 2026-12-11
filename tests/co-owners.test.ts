@@ -285,3 +285,62 @@ describe("rows of a lane that holds a shared step", () => {
     expect(await y(before, "act")).toBeLessThan(await y(before, "code"));
   });
 });
+
+describe("a step moved on a column to avoid a crossing", () => {
+  it("lets an arrow from a lower lane pass beyond ends drawn between it and its target", async () => {
+    const a = party("A", 0);
+    const b = party("B", 1);
+    const c = party("C", 2);
+    const d = party("D", 3);
+    // provide(A) -> change(A) -> approved (end, B + C); provide -> hold(D) -> leaver(A) -> done(A).
+    const proc = process(
+      [
+        step({ id: "s", displayNo: 1, type: "start", ownerId: a.id, next: [{ targetId: "p" }] }),
+        step({
+          id: "p",
+          displayNo: 2,
+          ownerId: a.id,
+          next: [{ targetId: "change" }, { targetId: "hold" }],
+        }),
+        step({ id: "change", displayNo: 3, ownerId: a.id, next: [{ targetId: "approved" }] }),
+        step({ id: "leaver", displayNo: 4, ownerId: a.id, next: [{ targetId: "done" }] }),
+        step({
+          id: "approved",
+          displayNo: 5,
+          type: "end",
+          ownerId: b.id,
+          coOwnerIds: [c.id],
+        }),
+        step({ id: "hold", displayNo: 6, ownerId: d.id, next: [{ targetId: "leaver" }] }),
+        step({ id: "done", displayNo: 7, type: "end", ownerId: a.id }),
+      ],
+      { laneOrder: [a.id, b.id, c.id, d.id] },
+    );
+    for (const orientation of ["horizontal", "vertical"] as const) {
+      const graph = buildLayoutGraph(proc, [a, b, c, d], "simple", orientation);
+      const r = await layoutGraph(graph, orientation, elk);
+      const layer = (id: string) => r.nodes.find((n) => n.id === id)!.layer;
+      // The leaver step sits past the ends, so the arrow up from "hold" turns beyond them.
+      expect(layer("leaver")).toBeGreaterThan(layer("approved"));
+      expect(layer("done")).toBeGreaterThan(layer("leaver"));
+      let crossings = 0;
+      const segs = r.edges.flatMap((e) =>
+        e.points.slice(1).map((pt, i) => ({ id: e.id, p: e.points[i], q: pt })),
+      );
+      for (const v of segs) {
+        if (Math.abs(v.p.x - v.q.x) > 0.01) continue;
+        for (const h of segs) {
+          if (h.id === v.id || Math.abs(h.p.y - h.q.y) > 0.01) continue;
+          if (
+            v.p.x > Math.min(h.p.x, h.q.x) + 0.5 &&
+            v.p.x < Math.max(h.p.x, h.q.x) - 0.5 &&
+            h.p.y > Math.min(v.p.y, v.q.y) + 0.5 &&
+            h.p.y < Math.max(v.p.y, v.q.y) - 0.5
+          )
+            crossings++;
+        }
+      }
+      expect(crossings).toBe(0);
+    }
+  });
+});

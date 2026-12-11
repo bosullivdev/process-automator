@@ -102,10 +102,107 @@ function extents(width: number, height: number, orientation: Orientation): [numb
   return orientation === "horizontal" ? [width, height] : [height, width];
 }
 
+/** How many layouts with a step moved on a column may be tried for one map. */
+const MAX_SHIFT_TRIALS = 24;
+
+/**
+ * Lay the graph out. When arrows cross, a step at the end of a crossing arrow
+ * is tried one column further along the flow, together with everything after
+ * it: an arrow that had to turn in a channel other arrows run through can
+ * then pass beyond them and turn in the next one. A move is kept only when it
+ * leaves fewer crossings, so a map without crossings is never changed.
+ */
 export async function layoutGraph(
   graph: LayoutGraph,
   orientation: Orientation,
   elk: ELK,
+): Promise<LayoutResult> {
+  let laid: ElkNode | undefined;
+  const layers = async (g: ElkNode) => (laid ??= await elk.layout(g));
+  let shift = new Map<string, number>();
+  let best = await layoutOnce(graph, orientation, layers, shift);
+  let bestCrossings = crossingEdges(best);
+  if (bestCrossings.count === 0) return best;
+
+  const reversed = backEdges(graph);
+  const forward = graph.edges.filter((e) => !reversed.has(e.id));
+  const targetOf = new Map(forward.map((e) => [e.id, e.to]));
+  const after = (id: string): Set<string> => {
+    const seen = new Set([id]);
+    const queue = [id];
+    while (queue.length) {
+      const cur = queue.shift()!;
+      for (const e of forward) {
+        if (e.from === cur && !seen.has(e.to)) {
+          seen.add(e.to);
+          queue.push(e.to);
+        }
+      }
+    }
+    return seen;
+  };
+  for (let trials = 0, improved = true; improved && bestCrossings.count > 0;) {
+    improved = false;
+    const candidates = graph.nodes
+      .map((n) => n.id)
+      .filter((id) => [...bestCrossings.edgeIds].some((e) => targetOf.get(e) === id));
+    for (const id of candidates) {
+      if (trials++ >= MAX_SHIFT_TRIALS) break;
+      const trial = new Map(shift);
+      for (const moved of after(id)) trial.set(moved, (trial.get(moved) ?? 0) + 1);
+      const result = await layoutOnce(graph, orientation, layers, trial);
+      const crossings = crossingEdges(result);
+      if (crossings.count < bestCrossings.count) {
+        [shift, best, bestCrossings, improved] = [trial, result, crossings, true];
+        break;
+      }
+    }
+  }
+  return best;
+}
+
+/** Places where two routed arrows cross, and the arrows involved. */
+function crossingEdges(result: LayoutResult): { count: number; edgeIds: Set<string> } {
+  const segs: Array<{ id: string; a: Point; b: Point }> = [];
+  for (const e of result.edges) {
+    for (let i = 1; i < e.points.length; i++) {
+      segs.push({ id: e.id, a: e.points[i - 1], b: e.points[i] });
+    }
+  }
+  const edgeIds = new Set<string>();
+  let count = 0;
+  for (let i = 0; i < segs.length; i++) {
+    for (let j = i + 1; j < segs.length; j++) {
+      const s = segs[i];
+      const t = segs[j];
+      if (s.id === t.id) continue;
+      const sAlongY = Math.abs(s.a.x - s.b.x) < 0.01;
+      const tAlongY = Math.abs(t.a.x - t.b.x) < 0.01;
+      if (sAlongY === tAlongY) continue;
+      const [v, h] = sAlongY ? [s, t] : [t, s];
+      if (
+        v.a.x > Math.min(h.a.x, h.b.x) + 0.5 &&
+        v.a.x < Math.max(h.a.x, h.b.x) - 0.5 &&
+        h.a.y > Math.min(v.a.y, v.b.y) + 0.5 &&
+        h.a.y < Math.max(v.a.y, v.b.y) - 0.5
+      ) {
+        count++;
+        edgeIds.add(s.id).add(t.id);
+      }
+    }
+  }
+  return { count, edgeIds };
+}
+
+/**
+ * One layout: ELK layers and order, with the nodes in `shift` moved that
+ * many columns further along the flow.
+ */
+async function layoutOnce(
+  graph: LayoutGraph,
+  orientation: Orientation,
+  layers: (elkGraph: ElkNode) => Promise<ElkNode>,
+  shift: ReadonlyMap<string, number>,
 ): Promise<LayoutResult> {
   const toXY = (f: number, l: number): Point =>
     orientation === "horizontal" ? { x: f, y: l } : { x: l, y: f };
@@ -138,7 +235,7 @@ export async function layoutGraph(
         : { id: e.id, sources: [e.from], targets: [e.to] },
     ),
   };
-  const laid = await elk.layout(elkGraph);
+  const laid = await layers(elkGraph);
   const xs = Array.from(new Set((laid.children ?? []).map((c) => Math.round(c.x ?? 0)))).sort(
     (a, b) => a - b,
   );
@@ -174,7 +271,11 @@ export async function layoutGraph(
       rowGutterUp: 0,
     });
   }
-  const layerCount = xs.length;
+  // Moved nodes take their new columns; columns left empty close up.
+  for (const n of nodes.values()) n.layer += shift.get(n.id) ?? 0;
+  const usedLayers = [...new Set([...nodes.values()].map((n) => n.layer))].sort((a, b) => a - b);
+  for (const n of nodes.values()) n.layer = usedLayers.indexOf(n.layer);
+  const layerCount = usedLayers.length;
 
   /**
    * Wrap a lane's name along a lane of the given extent. When it needs more
