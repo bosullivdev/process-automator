@@ -6,6 +6,20 @@
  * team and a team never leaves its department by being dragged.
  */
 
+/**
+ * A lane's name for a legend, where its department box is not beside it:
+ * "HR · Faculty". Two lanes can share a name when they sit in different
+ * departments.
+ */
+export function laneLegendName(
+  name: string,
+  laneId: string,
+  groups: ReadonlyArray<{ name: string; laneIds: readonly string[] }>,
+): string {
+  const box = groups.find((g) => g.laneIds.includes(laneId));
+  return box ? `${name} · ${box.name}` : name;
+}
+
 /** A run of lanes by index into the drawn lane order, both ends inclusive. */
 export interface Span {
   start: number;

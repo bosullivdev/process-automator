@@ -6,6 +6,8 @@ import { matchParty, normaliseName } from "../../model/party";
 export interface Named {
   id: string;
   name: string;
+  /** Parties only: the same name can exist once in each department. */
+  departmentId?: string;
 }
 
 /** One team name typed into a multi-owner entry and the party it resolves to (null = create). */
@@ -31,14 +33,19 @@ export type PickerItem<T extends Named = Party> =
 export function usePartyPicker<T extends Named>(
   query: string,
   parties: readonly T[],
-  opts: { allowClear: boolean; exclude?: readonly string[] },
+  opts: {
+    allowClear: boolean;
+    exclude?: readonly string[];
+    /** Of several parties with the typed name, the one in this department is the default. */
+    preferDepartmentId?: string;
+  },
 ): { items: PickerItem<T>[]; defaultIndex: number } {
   return useMemo(() => {
     const q = normaliseName(query);
     const exclude = new Set(opts.exclude ?? []);
     const visible = parties.filter((p) => !exclude.has(p.id));
     const filtered = q ? visible.filter((p) => normaliseName(p.name).includes(q)) : visible;
-    const match = matchParty(query, visible);
+    const match = matchParty(query, visible, opts.preferDepartmentId);
     const items: PickerItem<T>[] = [];
     let defaultIndex: number;
 
@@ -67,5 +74,5 @@ export function usePartyPicker<T extends Named>(
       defaultIndex = -1;
     }
     return { items, defaultIndex: Math.max(-1, defaultIndex) };
-  }, [query, parties, opts.allowClear, opts.exclude]);
+  }, [query, parties, opts.allowClear, opts.exclude, opts.preferDepartmentId]);
 }

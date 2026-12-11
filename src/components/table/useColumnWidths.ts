@@ -4,6 +4,7 @@ export type ColumnKey =
   | "no"
   | "name"
   | "owner"
+  | "dept"
   | "type"
   | "next"
   | "technology"
@@ -28,6 +29,7 @@ export const COLUMNS: readonly ColumnDef[] = [
   { key: "no", label: "No", width: 56, min: 44, fixed: true },
   { key: "name", label: "Name", width: 260, min: 120 },
   { key: "owner", label: "Owner", width: 160, min: 100 },
+  { key: "dept", label: "Dept", width: 120, min: 80 },
   { key: "type", label: "Type", width: 168, min: 120 },
   { key: "next", label: "Next", width: 240, min: 120 },
   { key: "technology", label: "Technology", width: 140, min: 80 },

@@ -1,4 +1,5 @@
 import { strToU8, zipSync } from "fflate";
+import { laneLegendName } from "../graph/lane-blocks";
 import type { Party, Process, Step, Team } from "../model/types";
 import type {
   LayoutEdge,
@@ -544,7 +545,12 @@ function legendRows(ctx: VsdxContext): {
       ? resolveColour(p.colourIndex, "light", p.colourOverride)
       : UNASSIGNED_COLOUR.light;
     const name = p?.name ?? "Unknown";
-    return { name, colour: col.fill, text: col.text, initials: partyInitials(name) };
+    return {
+      name: laneLegendName(name, id, layout.groups),
+      colour: col.fill,
+      text: col.text,
+      initials: partyInitials(name),
+    };
   });
   if (layout.lanes.some((l) => l.id === UNASSIGNED_LANE)) {
     const col = UNASSIGNED_COLOUR.light;

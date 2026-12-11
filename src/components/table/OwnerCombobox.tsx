@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
-import type { Party } from "../../model/types";
+import type { Department, Party } from "../../model/types";
+import { departmentOf } from "../../model/department";
 import { matchParty } from "../../model/party";
 import { splitOwnerQuery } from "../../model/share";
 import { Popover } from "../ui/Popover";
@@ -12,6 +13,7 @@ interface Props {
   /** Further parties the step is drawn for; shown after the owner as "Sales, Legal". */
   coOwnerIds: string[];
   parties: Party[];
+  departments: Department[];
   onChange: (partyId: string | null) => void;
   /**
    * Several responsible teams: the first owns the step, the rest are its
@@ -28,8 +30,8 @@ interface Props {
 }
 
 /** Resolve a typed team name the way Enter would: exact or near match, else a new party. */
-function resolvePart(name: string, parties: readonly Party[]): OwnerPart {
-  const m = matchParty(name, parties);
+function resolvePart(name: string, parties: readonly Party[], prefer?: string): OwnerPart {
+  const m = matchParty(name, parties, prefer);
   return { name, party: m.kind === "new" ? null : m.party };
 }
 
@@ -37,6 +39,7 @@ export function OwnerCombobox({
   value,
   coOwnerIds,
   parties,
+  departments,
   onChange,
   onAssign,
   onCreateParty,
@@ -67,20 +70,23 @@ export function OwnerCombobox({
   const [anchor, setAnchor] = useState<HTMLDivElement | null>(null);
 
   // Until the user types, the list is the registry around the owner, not a search for "Sales, Legal".
+  // A name that exists in several departments resolves to the one this row is already in.
+  const prefer = current?.departmentId;
   const base = usePartyPicker(editing ? query : (current?.name ?? ""), parties, {
     allowClear: true,
+    preferDepartmentId: prefer,
   });
   const { items, defaultIndex } = useMemo(() => {
     const parts = editing ? splitOwnerQuery(query) : [];
     if (parts.length >= 2) {
       const multi: PickerItem = {
         kind: "multi",
-        parts: parts.map((n) => resolvePart(n, parties)),
+        parts: parts.map((n) => resolvePart(n, parties, prefer)),
       };
       return { items: [multi], defaultIndex: 0 };
     }
     if (!current || parts.length === 0) return base;
-    const m = matchParty(query, parties);
+    const m = matchParty(query, parties, prefer);
     if (m.kind === "new" || m.party.id === current.id) return base;
     if (coOwners.some((p) => p.id === m.party.id)) return base;
     // Offer to share with the matched party, just after the party entries.
@@ -92,7 +98,7 @@ export function OwnerCombobox({
       items: list,
       defaultIndex: base.defaultIndex >= idx ? base.defaultIndex + 1 : base.defaultIndex,
     };
-  }, [base, coOwners, current, editing, parties, query]);
+  }, [base, coOwners, current, editing, parties, prefer, query]);
 
   const active = activeOverride ?? defaultIndex;
   const setActive = (fn: number | ((a: number) => number)) =>
@@ -198,6 +204,7 @@ export function OwnerCombobox({
           onPick={commit}
           onHover={setActive}
           swatch={(p, size) => <PartySwatch party={p} size={size} />}
+          detail={(p) => departmentOf(p, departments)?.name}
         />
       </Popover>
     </div>

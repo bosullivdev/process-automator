@@ -1,4 +1,5 @@
-import type { Party, Process, Step, Team } from "../model/types";
+import type { Department, Party, Process, Step, Team } from "../model/types";
+import { departmentOf } from "../model/department";
 import { teamNames } from "../model/team";
 import { datestamp, downloadBlob, safeFilename } from "./download";
 
@@ -6,6 +7,7 @@ export const CSV_COLUMNS = [
   "No",
   "Name",
   "Owner",
+  "Dept",
   "Type",
   "Next",
   "Technology",
@@ -44,7 +46,13 @@ export function processToCsv(
   process: Process,
   parties: readonly Party[],
   teams: readonly Team[] = [],
+  departments: readonly Department[] = [],
 ): string {
+  const deptName = (id: string | null) =>
+    departmentOf(
+      parties.find((p) => p.id === id),
+      departments,
+    )?.name ?? "";
   const partyName = (id: string | null) =>
     id === null ? "" : (parties.find((p) => p.id === id)?.name ?? "Unknown party");
   const byId = new Map(process.steps.map((s) => [s.id, s]));
@@ -68,10 +76,16 @@ export function processToCsv(
           return partyName(id) + (scope.length ? ` {${scope.join(", ")}}` : "");
         })
         .join("; "),
+      // One department per owner, in the same order; blank when none of them has one.
+      [s.ownerId, ...s.coOwnerIds].some((id) => deptName(id))
+        ? [s.ownerId, ...s.coOwnerIds].map(deptName).join("; ")
+        : "",
       typeLabel(s),
       next,
       s.technology,
-      s.contributorIds.map(partyName).join("; "),
+      s.contributorIds
+        .map((id) => partyName(id) + (deptName(id) ? ` · ${deptName(id)}` : ""))
+        .join("; "),
       teamNames(s.teamIds, teams).join("; "),
       s.notes,
       s.hasControl ? "Yes" : "",
@@ -88,9 +102,10 @@ export function exportProcessCsv(
   parties: readonly Party[],
   teams: readonly Team[] = [],
   fileBase = safeFilename(process.name),
+  departments: readonly Department[] = [],
 ): void {
   // The byte-order mark makes Excel read the file as UTF-8.
-  const blob = new Blob(["﻿", processToCsv(process, parties, teams)], {
+  const blob = new Blob(["﻿", processToCsv(process, parties, teams, departments)], {
     type: "text/csv;charset=utf-8",
   });
   downloadBlob(blob, `${fileBase}-${datestamp()}.csv`);

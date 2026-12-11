@@ -56,7 +56,7 @@ export function ExportMenu({ process, layout, graph, focus }: Props) {
         return;
       }
       if (kind === "csv") {
-        exportProcessCsv(process, parties, teams, stem);
+        exportProcessCsv(process, parties, teams, stem, ws.departments);
         return;
       }
       if (kind === "xlsx-all") {
@@ -76,7 +76,7 @@ export function ExportMenu({ process, layout, graph, focus }: Props) {
             ws.view.orientation,
             ws.view.annotations,
             ws.teams,
-            ws.org,
+            ws.departments,
           );
           const l = await requestLayout(g, ws.view.orientation);
           maps.push({ process: p, parties: ws.parties, teams, graph: g, layout: l, teamLine });

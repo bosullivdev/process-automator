@@ -15,7 +15,7 @@ a static site.
   back; the choice is remembered. "Pin lanes" in the header keeps each lane's
   title at the edge of the map while you pan (left edge for left-to-right
   flow, top edge for top-to-bottom), which helps when walking people through
-  a wide process; exports are unaffected. Columns: No, Name, Owner, Type, Next,
+  a wide process; exports are unaffected. Columns: No, Name, Owner, Dept, Type, Next,
   Technology, Control, Contributors, Notes. Row order has no meaning; flow is
   defined by the Next column. Tick Control on a step that involves a control
   and type its reference from your controls document; the map shows a
@@ -111,33 +111,37 @@ a static site.
   colour keeps it, and one that moves keeps its hue when that is free. A party
   with a colour override gives up its plain colour if another needs it. One
   undo puts the colours back.
-- **Organisation levels**: at the top of the Parties sheet, choose how many
-  levels the lane titles show. "Parties only" is the plain map. "2 levels"
-  adds a box before the lane titles for the team each party is in; "3 levels"
-  adds another before that for the department each team is in, so the titles
-  read like an organisation chart: a department box spans its teams, a team
-  box spans its parties' lanes, and every party still has its own lane. With
-  top-to-bottom flow the boxes sit above the titles instead. Only the levels
-  that are on are offered; switching a level off hides its boxes and keeps
-  the data, so switching it back on brings them back.
-  - The levels are called Department and Team to begin with; rename them
-    beside "Called" (Division, Squad…). These teams are places in the
-    organisation and have nothing to do with the Teams menu, which is about
-    variants of a process.
-  - Add departments and teams in the list under the level names, rename them
-    in place, and move a team with its department dropdown. A unit can only
-    be removed once no party or team sits in it.
-  - Place a party with "Sits in" on its row: in a team, or straight in a
-    department, or nowhere. A party with no team has its title reach back
-    over the team column; one placed nowhere reaches to the edge of the map.
-  - Lanes in the same unit are always drawn together, whatever the lane
-    order. Dragging a lane title, a team box or a department box (or the
-    arrow keys, or the buttons that appear on hover) reorders it among its
-    neighbours inside the same box, so a lane stays in its team and a team in
-    its department.
-  - The boxes are part of every map export (SVG, PNG, PDF, Visio, Excel).
-    Adding a file's processes to a workspace brings along the units of the
-    parties it adds; parties already in the registry stay where they are.
+- **Departments**: a party is a name within a department, so the same name
+  can exist once in each: "HR" in Faculty and "HR" in Central are two parties,
+  each with its own lane and colour. On the map a department box sits before
+  the titles of its lanes (above them with top-to-bottom flow) and spans
+  them, so both lanes are simply titled "HR".
+  - In the table, the **Dept** column sits beside Owner. Type the owner
+    ("HR"), then its department ("Faculty"). The Dept cell suggests the
+    departments already in use and creates a new one for any other name. A
+    different department makes the step's owner the party of the same name
+    in that department, which is created if it does not exist yet. A party
+    that no other step uses is simply moved instead, so filling in a new row
+    leaves nothing unused behind.
+  - When a name exists in several departments, the Owner list shows each as
+    "HR · Faculty", and typing just "HR" picks the one in the row's current
+    department. A step with several owners takes one department each, in the
+    same order ("Faculty, Central", "–" for none); one name applies to all.
+  - The Parties sheet lists the departments (rename, add, remove once empty)
+    and has a Dept dropdown on each party, which moves that party everywhere
+    it is used. Two parties of one name cannot share a department; merge
+    them instead.
+  - Lanes in the same department are always drawn together, whatever the
+    lane order. Dragging a lane title or a department box (or the arrow keys,
+    or the buttons that appear on hover) reorders it among its neighbours, so
+    a lane stays inside its department.
+  - The boxes are part of every map export (SVG, PNG, PDF, Visio, Excel),
+    legends name the department ("HR · Faculty"), and the CSV has a Dept
+    column. Adding a file's processes to a workspace matches parties by name
+    and department.
+  - Files saved while there were two grouping levels (teams inside
+    departments) still open: the team or department each party sat in
+    directly becomes its department.
 - **Processes**: the header switcher adds, renames, duplicates and deletes
   processes.
 - **Workspaces**: the browser can hold several workspaces, each with its own

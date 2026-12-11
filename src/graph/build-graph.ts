@@ -1,5 +1,5 @@
-import type { NextLink, Organisation, Party, Process, Step, Team } from "../model/types";
-import { groupLanes, partyOrgPath } from "../model/org";
+import type { Department, NextLink, Party, Process, Step, Team } from "../model/types";
+import { departmentOf, groupLanes } from "../model/department";
 import { effectiveTeams, teamNames } from "../model/team";
 import { buildAdjacency, canReachEnd } from "./analysis";
 import {
@@ -210,7 +210,7 @@ export function buildLayoutGraph(
   orientation: Orientation = "horizontal",
   annotations: Annotations = "full",
   teams: readonly Team[] = [],
-  org?: Organisation,
+  departments: readonly Department[] = [],
 ): LayoutGraph {
   const steps = [...process.steps].sort((a, b) => a.displayNo - b.displayNo);
   const byId = new Map(steps.map((s) => [s.id, s]));
@@ -378,18 +378,18 @@ export function buildLayoutGraph(
       laneOrder.splice(laneOrder.length - (used.has(UNASSIGNED_LANE) ? 1 : 0), 0, id);
   }
 
-  // Organisation boxes: lanes in the same unit are drawn together, so one box
-  // spans them. laneOrder itself is left as the user arranged it.
+  // Department boxes: lanes in the same department are drawn together, so one
+  // box spans them. laneOrder itself is left as the user arranged it.
   let laneGroups: LayoutGraph["laneGroups"];
-  if (org && org.levels > 1) {
+  if (departments.length > 0) {
     const paths = new Map(
-      laneOrder.map((id) => [
-        id,
-        partyOrgPath(
+      laneOrder.map((id) => {
+        const dept = departmentOf(
           parties.find((p) => p.id === id),
-          org,
-        ).map((u) => (u ? { id: u.id, name: u.name.trim() } : null)),
-      ]),
+          departments,
+        );
+        return [id, [dept ? { id: dept.id, name: dept.name.trim() } : null]];
+      }),
     );
     if ([...paths.values()].some((path) => path.some((u) => u !== null))) {
       const partyLanes = laneOrder.filter((id) => id !== UNASSIGNED_LANE);

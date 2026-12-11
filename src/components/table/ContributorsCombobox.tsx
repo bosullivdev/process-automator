@@ -1,10 +1,12 @@
-import type { Party } from "../../model/types";
+import type { Department, Party } from "../../model/types";
+import { departmentOf } from "../../model/department";
 import { PartySwatch } from "../ui/PartySwatch";
 import { TagCombobox } from "./TagCombobox";
 
 interface Props {
   value: string[];
   parties: Party[];
+  departments: Department[];
   onChange: (ids: string[]) => void;
   onCreateParty: (name: string) => string;
   ariaLabel: string;
@@ -13,6 +15,7 @@ interface Props {
 export function ContributorsCombobox({
   value,
   parties,
+  departments,
   onChange,
   onCreateParty,
   ariaLabel,
@@ -28,6 +31,7 @@ export function ContributorsCombobox({
       swatch={(p, size) => <PartySwatch party={p} size={size} />}
       noun="parties"
       unknownLabel="Unknown party"
+      detail={(p) => departmentOf(p, departments)?.name}
     />
   );
 }

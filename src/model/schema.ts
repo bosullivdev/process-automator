@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Workspace } from "./types";
 import { nextColourIndex } from "./party";
-import { createOrganisation, MAX_ORG_LEVELS } from "./org";
+import { addDepartment } from "./department";
 
 const nextLinkSchema = z.object({
   targetId: z.string(),
@@ -41,24 +41,25 @@ const partySchema = z.object({
     .string()
     .regex(/^#[0-9a-fA-F]{6}$/, "colourOverride must be a 6-digit hex colour")
     .optional(),
+  departmentId: z.string().optional(),
+  // Written while the organisation had levels; read once, then replaced by departmentId.
   orgUnitId: z.string().optional(),
 });
 
-const orgUnitSchema = z.object({
+const departmentSchema = z.object({
   id: z.string().min(1),
   name: z.string(),
-  tier: z
-    .number()
-    .int()
-    .min(1)
-    .max(MAX_ORG_LEVELS - 1),
-  parentId: z.string().optional(),
 });
 
-const orgSchema = z.object({
-  levels: z.union([z.literal(1), z.literal(2), z.literal(3)]),
-  tierNames: z.array(z.string()),
-  units: z.array(orgUnitSchema),
+/** The organisation as files had it while it had levels (teams inside departments). */
+const legacyOrgSchema = z.object({
+  units: z.array(
+    z.object({
+      id: z.string().min(1),
+      name: z.string(),
+      parentId: z.string().optional(),
+    }),
+  ),
 });
 
 const teamSchema = z.object({
@@ -102,8 +103,9 @@ export const workspaceV1Schema = z.object({
   parties: z.array(partySchema),
   // Added with team variants; older files load with no teams.
   teams: z.array(teamSchema).default([]),
-  // Added with organisation levels; older files load showing the parties alone.
-  org: orgSchema.default(() => createOrganisation()),
+  // Added with departments; older files load with none.
+  departments: z.array(departmentSchema).default([]),
+  org: legacyOrgSchema.optional(),
   processes: z.array(processSchema),
   view: viewSchema,
 });
@@ -123,6 +125,41 @@ function formatIssues(issues: z.core.$ZodIssue[]): string {
       return `${path}: ${i.message}`;
     })
     .join("; ");
+}
+
+type ParsedParty = z.infer<typeof partySchema>;
+
+/**
+ * Files written while the organisation had levels placed each party in a
+ * unit: a team, or a department of teams. There is one level now, so the unit
+ * a party sat in directly becomes its department. Every unit is kept as a
+ * department; two units of the same name in different places are told apart
+ * by the unit they sat in ("Finance › Payables").
+ */
+function upgradeOrganisation(
+  current: Workspace["departments"],
+  parties: ParsedParty[],
+  org: z.infer<typeof legacyOrgSchema> | undefined,
+): Pick<Workspace, "departments" | "parties"> {
+  let departments: readonly Workspace["departments"][number][] = current;
+  const departmentOfUnit = new Map<string, string>();
+  const seen = new Set(current.map((d) => d.name.trim().toLowerCase()));
+  for (const u of org?.units ?? []) {
+    const parent = u.parentId ? org?.units.find((p) => p.id === u.parentId) : undefined;
+    const taken = seen.has(u.name.trim().toLowerCase());
+    const name = taken && parent ? `${parent.name.trim()} › ${u.name.trim()}` : u.name;
+    const added = addDepartment(departments, name);
+    departments = added.departments;
+    seen.add(name.trim().toLowerCase());
+    if (added.id) departmentOfUnit.set(u.id, added.id);
+  }
+  return {
+    departments: [...departments],
+    parties: parties.map(({ orgUnitId, ...p }) => {
+      const departmentId = p.departmentId ?? (orgUnitId && departmentOfUnit.get(orgUnitId));
+      return departmentId ? { ...p, departmentId } : p;
+    }),
+  };
 }
 
 /**
@@ -157,5 +194,8 @@ export function migrate(json: unknown): Workspace {
   for (const t of data.teams) {
     teams.push({ ...t, colourIndex: t.colourIndex ?? nextColourIndex(teams) });
   }
-  return { ...data, teams } as Workspace;
+  const { org, ...rest } = data;
+  const { departments, parties } = upgradeOrganisation(data.departments, data.parties, org);
+  // Assigned over the parsed keys, so the file's key order is kept.
+  return { ...rest, parties, teams, departments };
 }

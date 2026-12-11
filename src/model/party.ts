@@ -42,14 +42,22 @@ export type PartyMatch<T = Party> =
  * Exact match (case-insensitive, trimmed) links the existing party. A near
  * match (Levenshtein distance 2 or less, or one is a prefix of the other)
  * is offered. Otherwise the caller should create a new party.
+ *
+ * The same name can exist in several departments. Of those, the one in
+ * `preferDepartmentId` wins, then the one in no department, then the first.
  */
-export function matchParty<T extends { name: string }>(
+export function matchParty<T extends { name: string; departmentId?: string }>(
   input: string,
   parties: readonly T[],
+  preferDepartmentId?: string,
 ): PartyMatch<T> {
   const q = normaliseName(input);
   if (!q) return { kind: "new" };
-  const exact = parties.find((p) => normaliseName(p.name) === q);
+  const exacts = parties.filter((p) => normaliseName(p.name) === q);
+  const exact =
+    (preferDepartmentId && exacts.find((p) => p.departmentId === preferDepartmentId)) ||
+    exacts.find((p) => !p.departmentId) ||
+    exacts[0];
   if (exact) return { kind: "exact", party: exact };
   let best: { party: T; score: number } | null = null;
   for (const p of parties) {

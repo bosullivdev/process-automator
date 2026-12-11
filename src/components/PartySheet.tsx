@@ -9,8 +9,9 @@ import {
 } from "../model/party";
 import { PALETTE_SIZE } from "../design/palette";
 import { useStore } from "../store/workspace";
-import { unitLabel, unitOptions } from "../model/org";
-import { OrgPanel } from "./OrgPanel";
+import { partyLabel } from "../model/department";
+import { DepartmentPanel } from "./DepartmentPanel";
+import { toast } from "./ui/toast";
 import { PartySwatch } from "./ui/PartySwatch";
 
 interface Props {
@@ -36,9 +37,12 @@ export function PartySheet({ open, onClose }: Props) {
   const setPartyOverride = useStore((s) => s.setPartyOverride);
   const addParty = useStore((s) => s.addParty);
   const redistributeColours = useStore((s) => s.redistributeColours);
-  const org = useStore((s) => s.org);
-  const setPartyUnit = useStore((s) => s.setPartyUnit);
-  const placements = useMemo(() => unitOptions(org), [org]);
+  const departments = useStore((s) => s.departments);
+  const setPartyDepartment = useStore((s) => s.setPartyDepartment);
+  const sortedDepartments = useMemo(
+    () => [...departments].sort((a, b) => a.name.localeCompare(b.name)),
+    [departments],
+  );
   const [newName, setNewName] = useState("");
   const [merging, setMerging] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -46,11 +50,12 @@ export function PartySheet({ open, onClose }: Props) {
   const { used, unused } = useMemo(() => {
     const used: Party[] = [];
     const unused: Party[] = [];
-    for (const p of [...parties].sort((a, b) => a.name.localeCompare(b.name))) {
+    const label = (p: Party) => partyLabel(p, departments);
+    for (const p of [...parties].sort((a, b) => label(a).localeCompare(label(b)))) {
       (isPartyReferenced(p.id, processes) ? used : unused).push(p);
     }
     return { used, unused };
-  }, [parties, processes]);
+  }, [parties, processes, departments]);
 
   const colours = useMemo(() => {
     const plan = planColours(parties, processes);
@@ -67,10 +72,8 @@ export function PartySheet({ open, onClose }: Props) {
   const row = (p: Party) => {
     const usage = partyUsage(p.id, processes);
     const referenced = usage.some((u) => u.asOwner > 0 || u.asContributor > 0);
-    // A party placed in a unit of a level that is switched off keeps its place.
-    const hiddenUnit = placements.some((o) => o.id === p.orgUnitId)
-      ? undefined
-      : org.units.find((u) => u.id === p.orgUnitId);
+    // Same-named parties in different departments are told apart by their label.
+    const label = partyLabel(p, departments);
     return (
       <li
         key={p.id}
@@ -82,7 +85,7 @@ export function PartySheet({ open, onClose }: Props) {
           <PartySwatch party={p} size={12} />
           <input
             className="cell-input h-7 flex-1 rounded px-1 font-medium"
-            aria-label={`Rename ${p.name}`}
+            aria-label={`Rename ${label}`}
             defaultValue={p.name}
             key={p.name}
             onBlur={(e) => {
@@ -104,7 +107,7 @@ export function PartySheet({ open, onClose }: Props) {
           >
             <input
               type="color"
-              aria-label={`Colour override for ${p.name}`}
+              aria-label={`Colour override for ${label}`}
               className="h-6 w-7 cursor-pointer rounded border-0 bg-transparent p-0"
               value={p.colourOverride ?? "#888888"}
               onChange={(e) => setPartyOverride(p.id, e.target.value)}
@@ -116,26 +119,27 @@ export function PartySheet({ open, onClose }: Props) {
             )}
           </label>
         </div>
-        {org.levels > 1 && (
+        {departments.length > 0 && (
           <label className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
-            <span className="shrink-0">Sits in</span>
+            <span className="shrink-0">Dept</span>
             <select
               className="input h-7 flex-1 text-xs"
-              aria-label={`${p.name} sits in`}
-              value={p.orgUnitId ?? ""}
-              onChange={(e) => setPartyUnit(p.id, e.target.value || undefined)}
+              aria-label={`Department of ${label}`}
+              value={departments.some((d) => d.id === p.departmentId) ? p.departmentId : ""}
+              onChange={(e) => {
+                const to = sortedDepartments.find((d) => d.id === e.target.value);
+                if (!setPartyDepartment(p.id, to?.id))
+                  toast(
+                    `There is already a party called ${p.name} ${to ? `in ${to.name}` : "with no department"}. Merge the two instead.`,
+                  );
+              }}
             >
-              <option value="">Not placed</option>
-              {placements.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.label}
+              <option value="">No department</option>
+              {sortedDepartments.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
                 </option>
               ))}
-              {hiddenUnit && (
-                <option value={hiddenUnit.id}>
-                  {unitLabel(hiddenUnit, org.units)} (level not shown)
-                </option>
-              )}
             </select>
           </label>
         )}
@@ -151,13 +155,13 @@ export function PartySheet({ open, onClose }: Props) {
           <button
             className="btn h-6 px-2 text-xs"
             onClick={() => setMerging(merging === p.id ? null : p.id)}
-            aria-label={`Merge ${p.name} into another party`}
+            aria-label={`Merge ${label} into another party`}
           >
             Merge…
           </button>
           <button
             className="btn h-6 px-2 text-xs"
-            aria-label={`Delete ${p.name}`}
+            aria-label={`Delete ${label}`}
             onClick={() =>
               referenced ? setDeleting(deleting === p.id ? null : p.id) : deleteParty(p.id)
             }
@@ -170,7 +174,7 @@ export function PartySheet({ open, onClose }: Props) {
             <span>Merge into</span>
             <select
               className="input h-7 flex-1 text-xs"
-              aria-label={`Merge ${p.name} into`}
+              aria-label={`Merge ${label} into`}
               defaultValue=""
               onChange={(e) => {
                 if (e.target.value) {
@@ -184,7 +188,7 @@ export function PartySheet({ open, onClose }: Props) {
                 .filter((o) => o.id !== p.id)
                 .map((o) => (
                   <option key={o.id} value={o.id}>
-                    {o.name}
+                    {partyLabel(o, departments)}
                   </option>
                 ))}
             </select>
@@ -196,7 +200,7 @@ export function PartySheet({ open, onClose }: Props) {
             style={{ background: "var(--color-warn-soft)", color: "#78350f" }}
           >
             <p className="mb-1">
-              <strong>{p.name}</strong> is used in{" "}
+              <strong>{label}</strong> is used in{" "}
               {usage
                 .filter((u) => u.asOwner || u.asContributor)
                 .map((u) => u.processName)
@@ -265,7 +269,7 @@ export function PartySheet({ open, onClose }: Props) {
           </button>
         </form>
         <div className="min-h-0 flex-1 overflow-auto">
-          <OrgPanel />
+          <DepartmentPanel />
           <div className="p-3">
             {parties.length === 0 && (
               <p className="text-sm text-[var(--text-muted)]">

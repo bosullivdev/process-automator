@@ -216,7 +216,7 @@ export async function startAutosave(): Promise<() => void> {
       state.meta === prev.meta &&
       state.parties === prev.parties &&
       state.teams === prev.teams &&
-      state.org === prev.org &&
+      state.departments === prev.departments &&
       state.processes === prev.processes &&
       state.view === prev.view
     ) {

@@ -1,5 +1,4 @@
 import type { Party, Process, Step, Workspace } from "../src/model/types";
-import { createOrganisation } from "../src/model/org";
 
 let counter = 0;
 export function id(prefix = "id"): string {
@@ -43,7 +42,7 @@ export function workspace(parties: Party[], processes: Process[]): Workspace {
     },
     parties,
     teams: [],
-    org: createOrganisation(),
+    departments: [],
     processes,
     view: {
       orientation: "horizontal",

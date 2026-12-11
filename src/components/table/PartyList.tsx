@@ -10,6 +10,10 @@ interface Props<T extends Named> {
   swatch: (item: T | null, size?: number) => ReactNode;
   /** What the list offers, for the empty state: "parties" or "teams". */
   noun?: string;
+  /** Muted text after a name, e.g. the department a party sits in. */
+  detail?: (item: T) => string | undefined;
+  /** What choosing nothing is called. */
+  clearLabel?: string;
 }
 
 export function PartyList<T extends Named>({
@@ -19,7 +23,18 @@ export function PartyList<T extends Named>({
   onHover,
   swatch,
   noun = "parties",
+  detail,
+  clearLabel = "Unassigned",
 }: Props<T>) {
+  const name = (p: T) => {
+    const extra = detail?.(p);
+    return (
+      <>
+        {p.name}
+        {extra && <span className="text-[var(--text-muted)]"> · {extra}</span>}
+      </>
+    );
+  };
   if (items.length === 0) {
     return (
       <div className="px-2 py-1.5 text-xs text-[var(--text-muted)]">
@@ -49,7 +64,7 @@ export function PartyList<T extends Named>({
               <>
                 {swatch(item.party)}
                 <span className="truncate">
-                  {item.near ? `Use ${item.party.name}?` : item.party.name}
+                  {item.near ? <>Use {name(item.party)}?</> : name(item.party)}
                 </span>
               </>
             )}
@@ -64,7 +79,7 @@ export function PartyList<T extends Named>({
             {item.kind === "clear" && (
               <>
                 {swatch(null)}
-                <span className="text-[var(--text-muted)]">Unassigned</span>
+                <span className="text-[var(--text-muted)]">{clearLabel}</span>
               </>
             )}
             {item.kind === "share" && (
@@ -72,7 +87,7 @@ export function PartyList<T extends Named>({
                 {swatch(item.party)}
                 <span className="flex min-w-0 flex-col leading-tight">
                   <span className="truncate">
-                    Also <strong>{item.party.name}</strong>
+                    Also <strong>{name(item.party)}</strong>
                   </span>
                   <span className="truncate text-xs text-[var(--text-muted)]">
                     Drawn in their lane too; still one row

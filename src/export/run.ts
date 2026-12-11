@@ -53,7 +53,7 @@ export async function runExport(
       o.orientation,
       o.annotations,
       m.teams,
-      ws.org,
+      ws.departments,
     );
     const layout = await requestLayout(graph, o.orientation);
     contexts.push({
@@ -118,7 +118,7 @@ export async function runExport(
       case "csv": {
         const m = maps[f.maps[0]];
         // The byte-order mark makes Excel read the file as UTF-8.
-        return new Blob(["﻿", processToCsv(m.process, ws.parties, m.teams)], {
+        return new Blob(["﻿", processToCsv(m.process, ws.parties, m.teams, ws.departments)], {
           type: "text/csv;charset=utf-8",
         });
       }

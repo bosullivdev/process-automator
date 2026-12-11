@@ -16,6 +16,8 @@ interface Props<T extends Named> {
   noun: string;
   /** Chip text for an id that is not in the registry. */
   unknownLabel: string;
+  /** Muted text after a name in the list and on a chip, e.g. a party's department. */
+  detail?: (item: T) => string | undefined;
 }
 
 /** Multi-select combobox over a registry of named things, shown as removable chips. */
@@ -29,6 +31,7 @@ export function TagCombobox<T extends Named>({
   swatch,
   noun,
   unknownLabel,
+  detail,
 }: Props<T>) {
   const [query, setQueryRaw] = useState("");
   const [open, setOpen] = useState(false);
@@ -102,7 +105,12 @@ export function TagCombobox<T extends Named>({
             style={{ borderColor: p ? "var(--border)" : "var(--color-danger)" }}
           >
             {swatch(p, 8)}
-            <span className="truncate">{p?.name ?? unknownLabel}</span>
+            <span
+              className="truncate"
+              title={p && detail?.(p) ? `${p.name} · ${detail(p)}` : undefined}
+            >
+              {p ? p.name + (detail?.(p) ? ` · ${detail(p)}` : "") : unknownLabel}
+            </span>
             <button
               type="button"
               aria-label={`Remove ${p?.name ?? noun}`}
@@ -145,6 +153,7 @@ export function TagCombobox<T extends Named>({
           onHover={setActive}
           swatch={swatch}
           noun={noun}
+          detail={detail}
         />
       </Popover>
     </div>

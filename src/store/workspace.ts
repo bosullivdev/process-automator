@@ -2,8 +2,8 @@ import { create } from "zustand";
 import { temporal } from "zundo";
 import { produce } from "immer";
 import type {
+  Department,
   NextLink,
-  Organisation,
   Party,
   Process,
   Step,
@@ -20,15 +20,12 @@ import {
 } from "../model/party";
 import { assignOwners as assignOwnersPure } from "../model/share";
 import {
-  addUnit,
-  createOrganisation,
-  deleteUnit,
-  renameUnit,
-  setOrgLevels as setOrgLevelsPure,
-  setPartyUnit as setPartyUnitPure,
-  setTierName as setTierNamePure,
-  setUnitParent,
-} from "../model/org";
+  addDepartment as addDepartmentPure,
+  deleteDepartment as deleteDepartmentPure,
+  ownersInDepartments,
+  renameDepartment as renameDepartmentPure,
+  setPartyDepartment as setPartyDepartmentPure,
+} from "../model/department";
 import { mergeWorkspace } from "../model/import";
 import { applyAlignment as applyAlignmentPure, type AlignAction } from "../model/align";
 import {
@@ -116,7 +113,7 @@ export interface DocState {
   meta: Workspace["meta"];
   parties: Party[];
   teams: Team[];
-  org: Organisation;
+  departments: Department[];
   processes: Process[];
 }
 
@@ -190,18 +187,30 @@ export interface StoreState extends DocState {
    */
   redistributeColours: () => void;
 
-  /** How many levels of the organisation the lane titles show (1 = the parties alone). */
-  setOrgLevels: (levels: number) => void;
-  /** What a grouping tier is called (tier 1 sits directly above the parties). */
-  setTierName: (tier: number, name: string) => void;
-  /** Add a unit, or find the one of that name already in that place. Returns its id. */
-  addOrgUnit: (name: string, tier: number, parentId?: string) => string | null;
-  renameOrgUnit: (unitId: string, name: string) => void;
-  setOrgUnitParent: (unitId: string, parentId: string | undefined) => void;
-  /** No-op while a party or another unit sits in the unit. */
-  deleteOrgUnit: (unitId: string) => void;
-  /** Place a party in a unit, or in none. */
-  setPartyUnit: (partyId: string, unitId: string | undefined) => void;
+  /** Add a department, or find the one of that name. Returns its id (null for an empty name). */
+  addDepartment: (name: string) => string | null;
+  renameDepartment: (departmentId: string, name: string) => void;
+  /** No-op while a party sits in the department. */
+  deleteDepartment: (departmentId: string) => void;
+  /**
+   * Move a party to a department, or to none, wherever it is used. Returns
+   * false, changing nothing, when that department already has a party of the
+   * same name.
+   */
+  setPartyDepartment: (partyId: string, departmentId: string | undefined) => boolean;
+  /**
+   * The Dept cell: put a step's owners in departments by name, one name per
+   * owner (undefined = leave that owner, "" = no department). An owner whose
+   * department changes becomes the party of that name in that department,
+   * found or created. With `teamId` the change is for that team's owners only.
+   */
+  setOwnerDepartments: (
+    processId: string,
+    stepId: string,
+    ownerIds: string[],
+    names: Array<string | undefined>,
+    teamId?: string,
+  ) => void;
 
   /** Create a team; with `from`, it starts with that team's route in the given process. */
   addTeam: (name: string, from?: { teamId: string; processId: string }) => string;
@@ -261,7 +270,7 @@ export const useStore = create<StoreState>()(
               meta: state.meta,
               parties: state.parties,
               teams: state.teams,
-              org: state.org,
+              departments: state.departments,
               processes: state.processes,
             },
             (d) => {
@@ -277,7 +286,7 @@ export const useStore = create<StoreState>()(
         meta: initial.meta,
         parties: initial.parties,
         teams: initial.teams,
-        org: initial.org,
+        departments: initial.departments,
         processes: initial.processes,
         view: initial.view,
         selectedStepId: null,
@@ -291,7 +300,7 @@ export const useStore = create<StoreState>()(
             meta: ws.meta,
             parties: ws.parties,
             teams: ws.teams,
-            org: ws.org,
+            departments: ws.departments,
             processes: ws.processes,
             view: ws.view,
             selectedStepId: null,
@@ -301,7 +310,7 @@ export const useStore = create<StoreState>()(
           edit((d) => {
             d.parties = merged.parties;
             d.teams = merged.teams;
-            d.org = merged.org;
+            d.departments = merged.departments;
             d.processes = merged.processes;
           });
           if (merged.activeProcessId)
@@ -562,38 +571,87 @@ export const useStore = create<StoreState>()(
           });
         },
 
-        setOrgLevels: (levels) =>
-          edit((d) => {
-            d.org = setOrgLevelsPure(d.org, levels);
-          }),
-        setTierName: (tier, name) =>
-          edit((d) => {
-            d.org = setTierNamePure(d.org, tier, name);
-          }, true),
-        addOrgUnit: (name, tier, parentId) => {
-          const added = addUnit(get().org, name, tier, parentId);
-          if (added.org !== get().org)
+        addDepartment: (name) => {
+          const added = addDepartmentPure(get().departments, name);
+          if (added.departments !== get().departments)
             edit((d) => {
-              d.org = added.org;
+              d.departments = [...added.departments];
             });
           return added.id;
         },
-        renameOrgUnit: (unitId, name) =>
+        renameDepartment: (departmentId, name) => {
+          const next = renameDepartmentPure(get().departments, departmentId, name);
+          if (next !== get().departments)
+            edit((d) => {
+              d.departments = [...next];
+            });
+        },
+        deleteDepartment: (departmentId) => {
+          const next = deleteDepartmentPure(get().departments, departmentId, get().parties);
+          if (next !== get().departments)
+            edit((d) => {
+              d.departments = [...next];
+            });
+        },
+        setPartyDepartment: (partyId, departmentId) => {
+          const now = get().parties.find((p) => p.id === partyId);
+          if (!now) return false;
+          if ((now.departmentId ?? undefined) === departmentId) return true;
+          const next = setPartyDepartmentPure(
+            get().parties,
+            get().departments,
+            partyId,
+            departmentId,
+          );
+          if (next === get().parties) return false;
           edit((d) => {
-            d.org = renameUnit(d.org, unitId, name);
-          }),
-        setOrgUnitParent: (unitId, parentId) =>
+            d.parties = [...next];
+          });
+          return true;
+        },
+        setOwnerDepartments: (processId, stepId, ownerIds, names, teamId) => {
+          const state = get();
+          const r = ownersInDepartments(state, stepId, ownerIds, names, !teamId);
+          const swap = new Map(ownerIds.map((id, i) => [id, r.ownerIds[i]]));
+          const to = (id: string) => swap.get(id) ?? id;
+          const moved = ownerIds.some((id) => to(id) !== id);
+          if (!moved && r.parties === state.parties && r.departments === state.departments) return;
           edit((d) => {
-            d.org = setUnitParent(d.org, unitId, parentId);
-          }),
-        deleteOrgUnit: (unitId) =>
-          edit((d) => {
-            d.org = deleteUnit(d.org, unitId, d.parties);
-          }),
-        setPartyUnit: (partyId, unitId) =>
-          edit((d) => {
-            d.parties = setPartyUnitPure(d.parties, d.org, partyId, unitId);
-          }),
+            d.parties = [...r.parties];
+            d.departments = [...r.departments];
+            const idx = d.processes.findIndex((p) => p.id === processId);
+            if (idx < 0 || !moved) return;
+            if (teamId) {
+              d.processes[idx] = setOwnersForTeamPure(
+                d.processes[idx],
+                stepId,
+                [...new Set(r.ownerIds)],
+                teamId,
+                d.teams.map((t) => t.id),
+              );
+            } else {
+              const s = d.processes[idx].steps.find((x) => x.id === stepId);
+              if (!s) return;
+              s.ownerId = s.ownerId === null ? null : to(s.ownerId);
+              s.coOwnerIds = [...new Set(s.coOwnerIds.map(to))].filter((c) => c !== s.ownerId);
+              const owners = new Set([s.ownerId, ...s.coOwnerIds]);
+              s.contributorIds = s.contributorIds.filter((c) => !owners.has(c));
+              if (s.ownerTeams) {
+                const scopes: Record<string, string[]> = {};
+                for (const [p, scope] of Object.entries(s.ownerTeams))
+                  if (!(to(p) in scopes)) scopes[to(p)] = scope;
+                s.ownerTeams = scopes;
+              }
+            }
+            // A new lane goes right after the one it took the step from.
+            const lanes = d.processes[idx].laneOrder;
+            for (const [from, id] of swap) {
+              if (from === id || lanes.includes(id)) continue;
+              const at = lanes.indexOf(from);
+              lanes.splice(at < 0 ? lanes.length : at + 1, 0, id);
+            }
+          });
+        },
 
         addTeam: (name, from) => {
           const team = createTeam(name, get().teams);
@@ -705,7 +763,7 @@ export const useStore = create<StoreState>()(
             meta: base.meta,
             parties: base.parties,
             teams: base.teams ?? [],
-            org: base.org ?? createOrganisation(),
+            departments: base.departments ?? [],
             processes: base.processes,
             view: {
               ...base.view,
@@ -732,13 +790,13 @@ export const useStore = create<StoreState>()(
         meta: state.meta,
         parties: state.parties,
         teams: state.teams,
-        org: state.org,
+        departments: state.departments,
         processes: state.processes,
       }),
       equality: (a, b) =>
         a.parties === b.parties &&
         a.teams === b.teams &&
-        a.org === b.org &&
+        a.departments === b.departments &&
         a.processes === b.processes &&
         a.meta === b.meta,
       limit: 200,
@@ -763,7 +821,7 @@ function asWorkspace(doc: DocState): Workspace {
     meta: doc.meta,
     parties: doc.parties,
     teams: doc.teams,
-    org: doc.org,
+    departments: doc.departments,
     processes: doc.processes,
     view: useStore.getState().view,
   };
@@ -776,7 +834,7 @@ export function selectWorkspace(s: StoreState): Workspace {
     meta: s.meta,
     parties: s.parties,
     teams: s.teams,
-    org: s.org,
+    departments: s.departments,
     processes: s.processes,
     view: s.view,
   };

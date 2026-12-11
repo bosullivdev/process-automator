@@ -1,4 +1,5 @@
 import type { Party, Process, Team } from "../model/types";
+import { laneLegendName } from "../graph/lane-blocks";
 import type { LayoutResult } from "../graph/layout-types";
 import { UNASSIGNED_LANE } from "../graph/layout-types";
 import { resolveColour, UNASSIGNED_COLOUR } from "../design/palette";
@@ -131,7 +132,12 @@ export async function buildExportSvg(ctx: ExportContext): Promise<string> {
     const p = parties.find((x) => x.id === id);
     const c = p ? resolveColour(p.colourIndex, theme, p.colourOverride) : UNASSIGNED_COLOUR[theme];
     const name = p?.name ?? "Unknown";
-    return { name, colour: c.fill, text: c.text, initials: partyInitials(name) };
+    return {
+      name: laneLegendName(name, id, layout.groups),
+      colour: c.fill,
+      text: c.text,
+      initials: partyInitials(name),
+    };
   });
   if (layout.lanes.some((l) => l.id === UNASSIGNED_LANE)) {
     const c = UNASSIGNED_COLOUR[theme];

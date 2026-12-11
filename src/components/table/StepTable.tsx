@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { NextLink, Process, Step } from "../../model/types";
+import type { NextLink, Party, Process, Step } from "../../model/types";
 import type { Flag } from "../../model/validate";
 import { worstSeverity } from "../../model/validate";
 import { applyVariant, stepVariant, undo, useStore, type StepVariant } from "../../store/workspace";
 import { OwnerCombobox } from "./OwnerCombobox";
+import { DeptCombobox } from "./DeptCombobox";
+import { stepParties } from "../../model/share";
+import { partyLabel } from "../../model/department";
 import { ContributorsCombobox } from "./ContributorsCombobox";
 import { TeamsCombobox } from "./TeamsCombobox";
 import {
@@ -30,6 +33,8 @@ interface Props {
 export function StepTable({ process, flags, focus }: Props) {
   const parties = useStore((s) => s.parties);
   const teams = useStore((s) => s.teams);
+  const departments = useStore((s) => s.departments);
+  const setOwnerDepartments = useStore((s) => s.setOwnerDepartments);
   const setStepTeams = useStore((s) => s.setStepTeams);
   const addTeam = useStore((s) => s.addTeam);
   const setStepNextForTeam = useStore((s) => s.setStepNextForTeam);
@@ -222,6 +227,28 @@ export function StepTable({ process, flags, focus }: Props) {
     if (ownersForTeamEdit(step, ownerId ? [ownerId] : [])) return;
     setStepOwner(process.id, step.id, ownerId);
   };
+  /** The parties a row is drawn for, owner first, as the Dept cell lists them. */
+  const ownersOf = (step: Step): Party[] =>
+    stepParties(step)
+      .map((id) => parties.find((p) => p.id === id))
+      .filter((p): p is Party => !!p);
+  /** The Dept cell: the row's owners become the parties of the same names in these departments. */
+  const changeDepartments = (step: Step, names: Array<string | undefined>) => {
+    const teamOnly = !!isolate && !!isolateTeam && sharedWithOthers(step);
+    const before = useStore.getState().processes;
+    setOwnerDepartments(
+      process.id,
+      step.id,
+      ownersOf(step).map((p) => p.id),
+      names,
+      teamOnly ? isolate.teamId : undefined,
+    );
+    if (teamOnly && useStore.getState().processes !== before)
+      toast(
+        `Owners of step ${step.displayNo} changed for ${isolateTeam.name} only. Other teams keep theirs.`,
+        { label: "Undo", onClick: () => undo() },
+      );
+  };
   const mergeInto = (step: Step, drop: Step) => {
     mergeSteps(process.id, step.id, drop.id);
     toast(
@@ -288,8 +315,11 @@ export function StepTable({ process, flags, focus }: Props) {
     (step: Step, partyIds: string[]) => {
       if (ownersForTeamEdit(step, partyIds)) return;
       assignOwners(process.id, step.id, partyIds);
-      const names = useStore.getState().parties;
-      const also = partyIds.slice(1).map((id) => names.find((p) => p.id === id)?.name ?? "?");
+      const { parties: all, departments: depts } = useStore.getState();
+      const also = partyIds.slice(1).map((id) => {
+        const p = all.find((x) => x.id === id);
+        return p ? partyLabel(p, depts) : "?";
+      });
       if (also.length === 0) return;
       toast(
         `Step ${step.displayNo} is also drawn in ${also.join(", ")}'s lane. It stays one row.`,
@@ -408,10 +438,19 @@ export function StepTable({ process, flags, focus }: Props) {
                     coOwnerIds={step.coOwnerIds}
                     scopeOf={isolate ? undefined : scopeOf(step)}
                     parties={parties}
+                    departments={departments}
                     onChange={(id) => changeOwner(step, id)}
                     onAssign={(ids) => assign(step, ids)}
                     onCreateParty={createParty}
                     ariaLabel="Owner"
+                  />
+                </Td>
+                <Td>
+                  <DeptCombobox
+                    owners={ownersOf(step)}
+                    departments={departments}
+                    onChange={(names) => changeDepartments(step, names)}
+                    ariaLabel="Dept"
                   />
                 </Td>
                 <Td>
@@ -495,6 +534,7 @@ export function StepTable({ process, flags, focus }: Props) {
                   <ContributorsCombobox
                     value={step.contributorIds}
                     parties={parties}
+                    departments={departments}
                     onChange={(ids) => patchStep(step, { contributorIds: ids })}
                     onCreateParty={createParty}
                     ariaLabel="Contributors"
