@@ -102,6 +102,15 @@ a static site.
   one-click "Remove link".
 - **Parties**: the header's Parties button opens the registry: rename
   (workspace-wide), merge, delete (blocked while referenced), colour override.
+- **Redistribute colours**: the thirteenth party onwards is striped, then
+  dotted, and stays that way after earlier parties are deleted or merged.
+  A row above the party list says how many are striped, and offers
+  "Redistribute colours" when a plain colour is free for one of them. The twelve
+  plain colours go first to the parties with a lane on a map, then to those
+  that only contribute, then to unused ones. A party that already has a plain
+  colour keeps it, and one that moves keeps its hue when that is free. A party
+  with a colour override gives up its plain colour if another needs it. One
+  undo puts the colours back.
 - **Organisation levels**: at the top of the Parties sheet, choose how many
   levels the lane titles show. "Parties only" is the plain map. "2 levels"
   adds a box before the lane titles for the team each party is in; "3 levels"

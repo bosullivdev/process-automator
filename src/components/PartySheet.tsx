@@ -1,7 +1,13 @@
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Party } from "../model/types";
-import { isPartyReferenced, partyUsage } from "../model/party";
+import {
+  hasPatternedColour,
+  isPartyReferenced,
+  partyUsage,
+  redistributeColours as planColours,
+} from "../model/party";
+import { PALETTE_SIZE } from "../design/palette";
 import { useStore } from "../store/workspace";
 import { unitLabel, unitOptions } from "../model/org";
 import { OrgPanel } from "./OrgPanel";
@@ -12,6 +18,15 @@ interface Props {
   onClose: () => void;
 }
 
+/** What the colour row says: how many parties are patterned now and what redistributing would do about it. */
+function colourNote(total: number, patterned: number, after: number, canChange: boolean): string {
+  if (patterned === 0) return "Some parties share the same colour.";
+  const now = `${patterned} of ${total} party colours ${patterned === 1 ? "is" : "are"} striped or dotted.`;
+  if (!canChange) return `${now} All ${PALETTE_SIZE} plain colours are taken.`;
+  if (after < patterned) return `${now} Redistributing leaves ${after === 0 ? "none" : after}.`;
+  return `${now} Redistributing keeps the plain ones for the parties in use.`;
+}
+
 export function PartySheet({ open, onClose }: Props) {
   const parties = useStore((s) => s.parties);
   const processes = useStore((s) => s.processes);
@@ -20,6 +35,7 @@ export function PartySheet({ open, onClose }: Props) {
   const deleteParty = useStore((s) => s.deleteParty);
   const setPartyOverride = useStore((s) => s.setPartyOverride);
   const addParty = useStore((s) => s.addParty);
+  const redistributeColours = useStore((s) => s.redistributeColours);
   const org = useStore((s) => s.org);
   const setPartyUnit = useStore((s) => s.setPartyUnit);
   const placements = useMemo(() => unitOptions(org), [org]);
@@ -34,6 +50,16 @@ export function PartySheet({ open, onClose }: Props) {
       (isPartyReferenced(p.id, processes) ? used : unused).push(p);
     }
     return { used, unused };
+  }, [parties, processes]);
+
+  const colours = useMemo(() => {
+    const plan = planColours(parties, processes);
+    return {
+      patterned: parties.filter(hasPatternedColour).length,
+      after: plan.filter(hasPatternedColour).length,
+      // A party with an override looks the same whatever its index, so moving only those is not offered.
+      canChange: plan.some((p, i) => !p.colourOverride && p.colourIndex !== parties[i].colourIndex),
+    };
   }, [parties, processes]);
 
   if (!open) return null;
@@ -245,6 +271,37 @@ export function PartySheet({ open, onClose }: Props) {
               <p className="text-sm text-[var(--text-muted)]">
                 No parties yet. Type an owner in the table to create one.
               </p>
+            )}
+            {(colours.patterned > 0 || colours.canChange) && (
+              // While there is something to hand out, the row stays in view as the list scrolls:
+              // the unused parties a user deletes are at the bottom of it.
+              <div
+                className={`-mt-3 py-3 ${colours.canChange ? "sticky top-0 z-10" : ""}`}
+                style={{ background: "var(--surface)" }}
+              >
+                <div
+                  className="flex items-center gap-2 rounded-lg border p-2 text-xs"
+                  style={{ borderColor: "var(--border)" }}
+                  data-testid="colour-redistribute"
+                >
+                  <p className="flex-1 text-[var(--text-muted)]">
+                    {colourNote(
+                      parties.length,
+                      colours.patterned,
+                      colours.after,
+                      colours.canChange,
+                    )}
+                  </p>
+                  <button
+                    className="btn h-7 shrink-0 px-2 text-xs"
+                    disabled={!colours.canChange}
+                    title="Give the plain colours to the parties with lanes on a map first. Parties keep their colour where they can."
+                    onClick={redistributeColours}
+                  >
+                    Redistribute colours
+                  </button>
+                </div>
+              </div>
             )}
             {used.length > 0 && <ul className="flex flex-col gap-2">{used.map(row)}</ul>}
             {unused.length > 0 && (

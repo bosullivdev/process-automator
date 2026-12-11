@@ -127,6 +127,29 @@ describe("store undo/redo", () => {
     expect(copy.next).toEqual([]);
     expect(copy.displayNo).toBe(3);
   });
+
+  it("redistributes party colours as one undoable edit and records nothing when there is nothing to do", () => {
+    const ids = Array.from({ length: 13 }, (_, i) => useStore.getState().addParty(`Party ${i}`));
+    const colourOf = (id: string) =>
+      useStore.getState().parties.find((p) => p.id === id)!.colourIndex;
+    const history = () => useStore.temporal.getState().pastStates.length;
+    expect(colourOf(ids[12])).toBe(12);
+
+    // Thirteen parties, twelve plain colours: nothing to hand out.
+    const before = history();
+    useStore.getState().redistributeColours();
+    expect(history()).toBe(before);
+
+    useStore.getState().deleteParty(ids[3]);
+    useStore.getState().redistributeColours();
+    expect(colourOf(ids[12])).toBe(3);
+    expect(history()).toBe(before + 2);
+
+    undo();
+    expect(colourOf(ids[12])).toBe(12);
+    redo();
+    expect(colourOf(ids[12])).toBe(3);
+  });
 });
 
 describe("step variants", () => {

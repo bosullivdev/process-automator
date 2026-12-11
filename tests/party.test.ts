@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
   deleteParty,
+  hasPatternedColour,
   isPartyReferenced,
   levenshtein,
   matchParty,
   mergeParties,
   nextColourIndex,
   partyUsage,
+  redistributeColours,
   renameParty,
 } from "../src/model/party";
+import type { Party } from "../src/model/types";
 import { party, process, step, workspace } from "./fixtures";
 
 describe("levenshtein", () => {
@@ -64,6 +67,120 @@ describe("colour index allocation", () => {
     const ws = workspace([a, b], [process([])]);
     const merged = mergeParties(ws, a.id, b.id);
     expect(nextColourIndex(merged.parties)).toBe(1);
+  });
+});
+
+describe("redistributeColours", () => {
+  /** A process in which the given parties each own a step and the others listed only contribute. */
+  const using = (owners: Party[], contributors: Party[] = []) =>
+    process(
+      owners.map((p, i) =>
+        step({
+          id: `s${i}`,
+          displayNo: i + 1,
+          ownerId: p.id,
+          contributorIds: i === 0 ? contributors.map((c) => c.id) : [],
+        }),
+      ),
+    );
+  const indexOf = (out: readonly Party[], p: Party) => out.find((o) => o.id === p.id)!.colourIndex;
+  const patterned = (out: readonly Party[]) => out.filter(hasPatternedColour).length;
+
+  it("moves a striped party into the plain colour a deleted party freed", () => {
+    const all = Array.from({ length: 13 }, (_, i) => party(`p${i}`, i));
+    const left = all.filter((p) => p.colourIndex !== 3);
+    expect(patterned(left)).toBe(1);
+    const out = redistributeColours(left, [using(left)]);
+    expect(patterned(out)).toBe(0);
+    expect(indexOf(out, all[12])).toBe(3);
+    // Everyone who already had a plain colour keeps it.
+    for (const p of left.slice(0, 11)) expect(indexOf(out, p)).toBe(p.colourIndex);
+  });
+
+  it("keeps the hue when its plain slot is free", () => {
+    const stripedGreen = party("C", 14);
+    const out = redistributeColours([party("A", 0), party("B", 1), stripedGreen], []);
+    expect(indexOf(out, stripedGreen)).toBe(2);
+  });
+
+  it("returns the same array when nothing can be improved", () => {
+    const sparse = [party("A", 0), party("B", 5), party("C", 7)];
+    expect(redistributeColours(sparse, [])).toBe(sparse);
+    const full = Array.from({ length: 13 }, (_, i) => party(`p${i}`, i));
+    expect(redistributeColours(full, [using(full)])).toBe(full);
+  });
+
+  it("gives plain colours to lane owners before contributors and unused parties", () => {
+    const owners = Array.from({ length: 11 }, (_, i) => party(`o${i}`, i));
+    const unused = party("Unused", 11);
+    const contributor = party("Contributor", 12);
+    const lateOwner = party("Late owner", 13);
+    const all = [...owners, unused, contributor, lateOwner];
+    const out = redistributeColours(all, [using([...owners, lateOwner], [contributor])]);
+    // Twelve plain colours, twelve lane owners: the owner created last takes the one the unused party held.
+    expect(indexOf(out, lateOwner)).toBe(11);
+    for (const p of owners) expect(indexOf(out, p)).toBe(p.colourIndex);
+    // The contributor keeps its striped slot and the unused party takes its old hue, striped.
+    expect(indexOf(out, contributor)).toBe(12);
+    expect(indexOf(out, unused)).toBe(23);
+  });
+
+  it("counts co-owners as lane owners", () => {
+    const owners = Array.from({ length: 11 }, (_, i) => party(`o${i}`, i));
+    const unused = party("Unused", 11);
+    const coOwner = party("Co-owner", 12);
+    const proc = using(owners);
+    proc.steps[0].coOwnerIds = [coOwner.id];
+    const out = redistributeColours([...owners, unused, coOwner], [proc]);
+    expect(indexOf(out, coOwner)).toBe(11);
+    expect(indexOf(out, unused)).toBe(23);
+  });
+
+  it("takes a plain colour from a party whose override hides it", () => {
+    const plain = Array.from({ length: 12 }, (_, i) => party(`p${i}`, i)).filter(
+      (p) => p.colourIndex !== 3,
+    );
+    const overridden = party("Overridden", 3, { colourOverride: "#123456" });
+    const striped = party("Striped", 12);
+    const all = [...plain, overridden, striped];
+    const out = redistributeColours(all, [using(all)]);
+    expect(patterned(out)).toBe(0);
+    expect(indexOf(out, striped)).toBe(3);
+    expect(indexOf(out, overridden)).toBe(12);
+    expect(out.find((p) => p.id === overridden.id)!.colourOverride).toBe("#123456");
+  });
+
+  it("leaves an overridden party alone when its index is not needed", () => {
+    const parties = [party("A", 0), party("B", 14, { colourOverride: "#123456" })];
+    expect(redistributeColours(parties, [])).toBe(parties);
+  });
+
+  it("separates parties that share an index", () => {
+    const a = party("A", 0);
+    const b = party("B", 0);
+    const out = redistributeColours([a, b], []);
+    expect(indexOf(out, a)).toBe(0);
+    expect(indexOf(out, b)).toBe(1);
+  });
+
+  it("prefers a striped colour to a dotted one when the plain ones are taken", () => {
+    const plain = Array.from({ length: 12 }, (_, i) => party(`p${i}`, i));
+    const dotted = party("Dotted", 30);
+    const out = redistributeColours([...plain, dotted], []);
+    expect(indexOf(out, dotted)).toBe(18);
+  });
+
+  it("leaves unique indices and no more patterns than there are parties past twelve", () => {
+    const scattered = [40, 3, 3, 27, 12, 0, 19, 19, 31, 8, 25, 14, 13, 36, 5].map((c, i) =>
+      party(`p${i}`, c),
+    );
+    const out = redistributeColours(scattered, [using(scattered.slice(0, 6))]);
+    expect(new Set(out.map((p) => p.colourIndex)).size).toBe(scattered.length);
+    expect(patterned(out)).toBe(scattered.length - 12);
+    expect(Math.max(...out.map((p) => p.colourIndex))).toBeLessThan(24);
+    expect(out.map((p) => p.id)).toEqual(scattered.map((p) => p.id));
+    // Running it again changes nothing.
+    expect(redistributeColours(out, [using(scattered.slice(0, 6))])).toBe(out);
   });
 });
 

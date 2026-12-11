@@ -16,6 +16,7 @@ import {
   createParty,
   deleteParty as deletePartyPure,
   mergeParties as mergePartiesPure,
+  redistributeColours as redistributeColoursPure,
 } from "../model/party";
 import { assignOwners as assignOwnersPure } from "../model/share";
 import {
@@ -182,6 +183,12 @@ export interface StoreState extends DocState {
   mergeParties: (survivorId: string, droppedId: string) => void;
   deleteParty: (partyId: string) => void;
   setPartyOverride: (partyId: string, colour: string | undefined) => void;
+  /**
+   * Hand the party colours out again so as few as possible are striped or
+   * dotted, after deletes and merges have freed plain ones. No-op (and no
+   * undo entry) when every party already has the plainest colour it can.
+   */
+  redistributeColours: () => void;
 
   /** How many levels of the organisation the lane titles show (1 = the parties alone). */
   setOrgLevels: (levels: number) => void;
@@ -547,6 +554,13 @@ export const useStore = create<StoreState>()(
             if (colour) p.colourOverride = colour;
             else delete p.colourOverride;
           }),
+        redistributeColours: () => {
+          const next = redistributeColoursPure(get().parties, get().processes);
+          if (next === get().parties) return;
+          edit((d) => {
+            d.parties = [...next];
+          });
+        },
 
         setOrgLevels: (levels) =>
           edit((d) => {

@@ -1,4 +1,5 @@
 import type { Party, Process, Workspace } from "./types";
+import { PALETTE_SIZE } from "../design/palette";
 import { newId } from "./ids";
 
 /** Up to two characters that stand for a party on the map: "Finance" -> "FI", "R&I" -> "RI", "Customer Service" -> "CS". */
@@ -74,6 +75,100 @@ export function nextColourIndex(parties: readonly { colourIndex: number }[]): nu
 
 export function createParty(name: string, parties: readonly Party[]): Party {
   return { id: newId(), name: name.trim(), colourIndex: nextColourIndex(parties) };
+}
+
+/** Whether the party's colour is drawn with a stripe or dot pattern: it sits past the base palette and has no override. */
+export function hasPatternedColour(p: Pick<Party, "colourIndex" | "colourOverride">): boolean {
+  return !p.colourOverride && p.colourIndex >= PALETTE_SIZE;
+}
+
+/**
+ * Hand the colours out again so that as few parties as possible are striped
+ * or dotted. Deleting and merging parties frees plain colours that the
+ * parties created later, which sit in a patterned tier, never move into by
+ * themselves.
+ *
+ * The plain colours go first to the parties with a lane on some map (owners
+ * and co-owners), then to those that only contribute, then to unused ones;
+ * within each group, to whoever holds the lowest index today. A party keeps
+ * its colour when it already sits in the tier it ends up in. One that changes
+ * tier keeps its hue if that slot is free and otherwise takes the lowest free
+ * slot. Indices come out unique.
+ *
+ * A party with a colour override shows the override whatever its index, so
+ * it never needs a plain colour: it keeps its index unless another party is
+ * given it, and then takes the lowest free one.
+ *
+ * Returns the same array when nothing would change.
+ */
+export function redistributeColours(
+  parties: readonly Party[],
+  processes: readonly Process[],
+): readonly Party[] {
+  const owners = new Set<string>();
+  const contributors = new Set<string>();
+  for (const proc of processes) {
+    for (const s of proc.steps) {
+      if (s.ownerId) owners.add(s.ownerId);
+      for (const id of s.coOwnerIds) owners.add(id);
+      for (const id of s.contributorIds) contributors.add(id);
+    }
+  }
+  const need = (p: Party) => (owners.has(p.id) ? 0 : contributors.has(p.id) ? 1 : 2);
+
+  const position = new Map(parties.map((p, i) => [p.id, i]));
+  const ranked = parties
+    .filter((p) => !p.colourOverride)
+    .sort(
+      (a, b) =>
+        need(a) - need(b) ||
+        a.colourIndex - b.colourIndex ||
+        position.get(a.id)! - position.get(b.id)!,
+    );
+
+  const assigned = new Map<string, number>();
+  for (let base = 0; base < ranked.length; base += PALETTE_SIZE) {
+    const group = ranked.slice(base, base + PALETTE_SIZE);
+    const taken = new Set<number>();
+    const claim = (p: Party, slot: number) => {
+      taken.add(slot);
+      assigned.set(p.id, base + slot);
+    };
+    // Already in this tier: stay put.
+    for (const p of group) {
+      const slot = p.colourIndex - base;
+      if (slot >= 0 && slot < PALETTE_SIZE && !taken.has(slot)) claim(p, slot);
+    }
+    // Arriving from another tier: the same hue, if nobody has it.
+    for (const p of group) {
+      const slot = p.colourIndex % PALETTE_SIZE;
+      if (!assigned.has(p.id) && !taken.has(slot)) claim(p, slot);
+    }
+    for (const p of group) {
+      if (assigned.has(p.id)) continue;
+      let slot = 0;
+      while (taken.has(slot)) slot++;
+      claim(p, slot);
+    }
+  }
+
+  const used = new Set(assigned.values());
+  for (const p of parties) {
+    if (!p.colourOverride) continue;
+    let index = p.colourIndex;
+    if (used.has(index)) {
+      index = 0;
+      while (used.has(index)) index++;
+    }
+    used.add(index);
+    assigned.set(p.id, index);
+  }
+
+  if (parties.every((p) => assigned.get(p.id) === p.colourIndex)) return parties;
+  return parties.map((p) => {
+    const colourIndex = assigned.get(p.id)!;
+    return colourIndex === p.colourIndex ? p : { ...p, colourIndex };
+  });
 }
 
 export interface PartyUsage {
